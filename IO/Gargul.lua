@@ -3,6 +3,9 @@ SK.Gargul = SK.Gargul or {}
 
 local hooked = false
 local wasMaster = false
+local failureHooked = false
+local hookedApi = nil
+local retries = 0
 
 local function lootIsMaster()
 	if C_PartyInfo and C_PartyInfo.GetLootMethod and Enum and Enum.LootMethod then
@@ -229,7 +232,79 @@ function SK.Gargul:ApplyRemote(engine)
 	end
 end
 
-function SK.Gargul:Announce(live)
+local function syncGroup(GL)
+	if type(GL.User) == "table" and type(GL.User.refresh) == "function" then
+		pcall(function()
+			GL.User:refresh()
+		end)
+	end
+	if type(GL.User) ~= "table" then
+		return
+	end
+	local inRaid = IsInRaid and IsInRaid()
+	local inGroup = IsInGroup and IsInGroup()
+	if inRaid then
+		GL.User.isInGroup = true
+		GL.User.isInRaid = true
+		GL.User.isInParty = false
+	elseif inGroup then
+		GL.User.isInGroup = true
+		GL.User.isInRaid = false
+		GL.User.isInParty = true
+	end
+end
+
+local function usableLink(GL, link)
+	if type(link) ~= "string" or not string.find(link, "item:", 1, true) then
+		return nil
+	end
+	if type(GL.isValidItemLink) ~= "function" then
+		return link
+	end
+	local ok, valid = pcall(function()
+		return GL:isValidItemLink(link)
+	end)
+	if ok and valid then
+		return link
+	end
+	local id = string.match(link, "item:(%d+)")
+	if not id or type(GL.GetItemInfo) ~= "function" then
+		return link
+	end
+	local infoOk, info = pcall(function()
+		return select(2, GL.GetItemInfo("item:" .. id))
+	end)
+	if infoOk and type(info) == "string" and string.find(info, "item:", 1, true) then
+		return info
+	end
+	return link
+end
+
+function SK.Gargul:WatchStartFailure()
+	local GL = self:Api()
+	if not GL or type(GL.Events) ~= "table" or type(GL.Events.register) ~= "function" then
+		return
+	end
+	if failureHooked and hookedApi == GL then
+		return
+	end
+	failureHooked = true
+	hookedApi = GL
+	GL.Events:register("SKFRollOffStartFailed", "GL.ROLLOFF_START_FAILED", function()
+		if retries >= 1 or SK.Gargul.engine == "gargul" then
+			return
+		end
+		local live = SK.Session and SK.Session:Live()
+		if not live or live.state ~= "open" then
+			return
+		end
+		retries = retries + 1
+		SK.Print("Gargul did not hear the roll start. Sending it on the raid channel.")
+		SK.Gargul:Announce(live, true)
+	end)
+end
+
+function SK.Gargul:Announce(live, fromRetry)
 	if self.engine == "gargul" or not live then
 		return
 	end
@@ -240,8 +315,13 @@ function SK.Gargul:Announce(live)
 	if not GL or not GL.RollOff or not GL.RollOff.announceStart then
 		return
 	end
-	local link = live.link or live.raw
-	if type(link) ~= "string" or not string.find(link, "item:", 1, true) then
+	if not fromRetry then
+		retries = 0
+	end
+	self:WatchStartFailure()
+	syncGroup(GL)
+	local link = usableLink(GL, live.link or live.raw)
+	if not link then
 		SK.Print("Gargul did not open. This item has no item link.")
 		return
 	end
@@ -255,10 +335,15 @@ function SK.Gargul:Announce(live)
 	end)
 	if not ok or started == false then
 		if not self.announced then
-			SK.Print("Gargul did not open its roll window.")
+			if not ok then
+				SK.Print("Gargul did not open its roll window. " .. tostring(started))
+			else
+				SK.Print("Gargul did not open its roll window.")
+			end
 		end
 		return
 	end
+	GL.RollOff.inProgress = true
 	self.announced = true
 	if self.engine == "skf" then
 		self:HideRoller()
@@ -270,6 +355,7 @@ function SK.Gargul:Stop()
 		return
 	end
 	self.announced = false
+	retries = 0
 	local GL = self:Api()
 	if not GL or not GL.RollOff or not GL.RollOff.announceStop then
 		return
