@@ -1,0 +1,15 @@
+package-as: SuicideKingsForever
+
+# CurseForge changelog. The release workflow writes this file from the GitHub
+# release notes or the annotated tag message. It is not shipped in the zip.
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: text
+
+ignore:
+  - tests
+  - images
+  - docs
+  - debug.log
+  - CHANGELOG.md
+  - RELEASING.md

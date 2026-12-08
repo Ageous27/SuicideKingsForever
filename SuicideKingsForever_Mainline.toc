@@ -4,6 +4,7 @@
 ## Version: 0.4.1
 ## SavedVariables: SKDB
 ## Author: Suicide Kings Forever
+## X-Curse-Project-ID: 1778606
 
 Core/Namespace.lua
 Core/Saved.lua
