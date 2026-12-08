@@ -17,6 +17,8 @@ Suicide Kings Forever is a WoW Forever loot addon that keeps multiple Suicide Ki
 
 ## Usage
 
+![How a raid night runs](images/skf-usage.png)
+
 Install the `SuicideKingsForever` folder in `Interface\AddOns` and `/reload`. Commands are `/sk`, `/skf`, and `/suicidekings`.
 
 The officer is the master looter when loot is set to master looter. Otherwise the officer is the raid or party leader. Out of a group, you are the officer. Raiders see List, History, and Settings. The officer also sees Import and Rolls.
