@@ -225,6 +225,119 @@ function SK.Session:Waiting()
 	return db().waiting
 end
 
+local board = {}
+
+function SK.Session:Preview()
+	if self:IsOfficer() then
+		return self:Waiting()
+	end
+	return board
+end
+
+function SK.Session:Picks()
+	local session = db()
+	if type(session.picks) ~= "table" then
+		session.picks = {}
+	end
+	return session.picks
+end
+
+function SK.Session:Preselect(id)
+	if type(id) ~= "string" or id == "" then
+		return nil
+	end
+	return self:Picks()[id]
+end
+
+function SK.Session:SetPreselect(id, choice)
+	if type(id) ~= "string" or id == "" then
+		return
+	end
+	local picks = self:Picks()
+	if choice == nil or choice == "" then
+		picks[id] = nil
+	else
+		picks[id] = choice
+	end
+	changed("pick")
+end
+
+function SK.Session:DropPreselect(id)
+	if type(id) ~= "string" or id == "" then
+		return
+	end
+	local picks = db().picks
+	if type(picks) == "table" then
+		picks[id] = nil
+	end
+end
+
+local function dropMissingPicks(items)
+	local keep = {}
+	for i = 1, #(items or {}) do
+		local id = items[i].id
+		if id then
+			keep[id] = true
+		end
+	end
+	local live = db().live
+	if live and live.id then
+		keep[live.id] = true
+	end
+	local picks = db().picks
+	if type(picks) ~= "table" then
+		return
+	end
+	for id in pairs(picks) do
+		if not keep[id] then
+			picks[id] = nil
+		end
+	end
+end
+
+local boardExpect = nil
+local boardGot = 0
+
+function SK.Session:ApplyBoardClear(count)
+	if self:IsOfficer() then
+		return
+	end
+	board = {}
+	boardExpect = tonumber(count) or 0
+	boardGot = 0
+	if boardExpect == 0 then
+		dropMissingPicks(board)
+		boardExpect = nil
+		changed("board")
+	end
+end
+
+function SK.Session:ApplyBoardAdd(id, listId, listName, link)
+	if self:IsOfficer() then
+		return
+	end
+	if type(id) ~= "string" or id == "" then
+		return
+	end
+	local info = SK.Item.Describe(link)
+	table.insert(board, {
+		id = id,
+		listId = listId ~= "" and listId or nil,
+		listName = listName ~= "" and listName or nil,
+		raw = link,
+		link = info.link or link,
+		name = info.name or "Loading item...",
+		icon = info.icon,
+		itemID = info.itemID,
+	})
+	boardGot = boardGot + 1
+	if boardExpect and boardGot >= boardExpect then
+		dropMissingPicks(board)
+		boardExpect = nil
+	end
+	changed("board")
+end
+
 function SK.Session:NeedsTrade()
 	return db().needsTrade
 end
@@ -322,6 +435,7 @@ function SK.Session:RemoveWaiting(id)
 				db().selected = nextItem and nextItem.id or nil
 			end
 			db().note = name .. " removed from Waiting."
+			self:DropPreselect(id)
 			changed("queue")
 			return nil
 		end
@@ -460,32 +574,42 @@ function SK.Session:Decision()
 	return SK.Rules.Priority.Decide(live.responses, live.seeding, live.state == "rolloff" and live.rolloff or nil, self:Contest())
 end
 
-function SK.Session:ChoicesFor(name)
-	local live = self:Live()
+function SK.Session:ChoicesForItem(name, item)
+	name = SK.ShortName(name)
 	local row
-	if live and live.listId and SK.Teams then
-		row = SK.Teams:Row(live.listId, SK.ShortName(name))
+	if item and item.listId and SK.Teams then
+		row = SK.Teams:Row(item.listId, name)
 	else
-		row = SK.List:Find(SK.ShortName(name))
+		row = SK.List:Find(name)
 	end
 	local seeding = self:IsSeeding()
-	if live and live.seeding ~= nil then
-		seeding = live.seeding
+	if item and item.seeding ~= nil then
+		seeding = item.seeding
+	elseif item and item.listId and SK.Teams and SK.Teams.IsSeeding then
+		seeding = SK.Teams:IsSeeding(item.listId)
 	end
+	local blocked = SK.Saved:Session().blocked
+	local key = string.lower(name)
+	if blocked and blocked[key] then
+		return {}
+	end
+	return SK.Rules.Priority.Choices(row, seeding, self:IsLocked())
+end
+
+function SK.Session:ChoicesFor(name)
+	local live = self:Live()
 	local blocked = SK.Saved:Session().blocked
 	local key = string.lower(SK.ShortName(name))
 	if blocked and blocked[key] then
 		return {}
 	end
-	local choices = SK.Rules.Priority.Choices(row, seeding, self:IsLocked())
 	if live and live.state == "rolloff" and live.rolloff then
-		local key = string.lower(SK.ShortName(name))
 		if not live.rolloff.names[key] then
 			return {}
 		end
 		return { live.rolloff.tier, "Pass" }
 	end
-	return choices
+	return self:ChoicesForItem(name, live)
 end
 
 function SK.Session:Respond(name, choice, roll, source)
@@ -540,7 +664,7 @@ function SK.Session:Respond(name, choice, roll, source)
 		source = source or "popup",
 		at = time(),
 	}
-	if choice == "Bid" and record.roll then
+	if source ~= "popup" and choice == "Bid" and record.roll then
 		local key = string.lower(record.name)
 		local now = time()
 		for i = 1, #live.responses do
@@ -553,10 +677,24 @@ function SK.Session:Respond(name, choice, roll, source)
 			end
 		end
 	end
-	if recentSameRoll(live, record.name, record.roll) then
+	if source ~= "popup" and recentSameRoll(live, record.name, record.roll) then
 		return
 	end
 	local prior = firstResponse(live, record.name)
+	if prior and source == "popup" then
+		prior.name = record.name
+		prior.choice = record.choice
+		prior.roll = record.roll
+		prior.position = record.position
+		prior.pug = record.pug
+		prior.unseeded = record.unseeded
+		prior.source = "popup"
+		prior.at = record.at
+		prior.duplicate = nil
+		prior.original = nil
+		changed("response")
+		return
+	end
 	if prior then
 		if choice == "MS" and prior.choice == "Bid" and not prior.roll then
 			prior.roll = record.roll
@@ -588,6 +726,73 @@ function SK.Session:Respond(name, choice, roll, source)
 	end
 	table.insert(live.responses, record)
 	changed("response")
+end
+
+function SK.Session:SubmitChoice(choice)
+	local live = self:Live()
+	if not live or (live.state ~= "open" and live.state ~= "rolloff") then
+		return
+	end
+	if time() > (live.endsAt or 0) then
+		return
+	end
+	local name = SK.ShortName(UnitName("player"))
+	if not SK.Rules.Priority.Allows(self:ChoicesFor(name), choice) then
+		return
+	end
+	local needsRoll = choice == "MS" or choice == "OS" or choice == "Roll"
+	if choice == "Bid" then
+		local row
+		if live.listId and SK.Teams and SK.Teams.Row then
+			row = SK.Teams:Row(live.listId, name)
+		else
+			row = SK.List:Find(name)
+		end
+		local unseeded = row and not row.pug and not row.position
+		local where = unseeded and "unseeded" or (row and row.position)
+		if where and SK.Chat and SK.Chat.AnnounceBid then
+			SK.Chat:AnnounceBid(row and row.name or name, where)
+		end
+		if unseeded or self:PugInRaid() then
+			needsRoll = true
+		end
+	end
+	if needsRoll then
+		if SK.Chat and SK.Chat.RollFor then
+			SK.Chat:RollFor(choice)
+		end
+		return
+	end
+	if SK.Chat and SK.Chat.CancelPendingRoll then
+		SK.Chat:CancelPendingRoll()
+	end
+	if self:IsOfficer() then
+		self:Respond(name, choice, nil, "popup")
+	elseif SK.Sync and SK.Sync.SendResponse then
+		SK.Sync:SendResponse(choice, nil)
+	end
+end
+
+function SK.Session:CommitPreselect()
+	local live = self:Live()
+	if not live or live.state ~= "open" then
+		return nil
+	end
+	if live.preselectApplied then
+		return live.preselectChoice
+	end
+	live.preselectApplied = true
+	local choice = live.id and self:Preselect(live.id) or nil
+	live.preselectChoice = nil
+	if not choice then
+		return nil
+	end
+	if not SK.Rules.Priority.Allows(self:ChoicesFor(UnitName("player")), choice) then
+		return nil
+	end
+	live.preselectChoice = choice
+	self:SubmitChoice(choice)
+	return choice
 end
 
 function SK.Session:SetOverride(name)
@@ -673,6 +878,7 @@ function SK.Session:Start()
 	db().note = SK.Item.Display(item) .. " is live on " .. listLabel .. ". " .. duration .. " seconds."
 	say(shownItem(item) .. " — " .. listLabel .. " — Type 'Bid', or MS /roll 100, OS /roll 99. " .. duration .. " seconds.")
 	changed("start")
+	self:CommitPreselect()
 	if SK.UI and SK.UI.ShowRollPopup then
 		SK.UI.ShowRollPopup("start")
 	end
@@ -1040,6 +1246,7 @@ function SK.Session:Award()
 		end
 		db().note = SK.Item.Display(live) .. " awarded to " .. winner.name .. ". It is in Needs Trade."
 	end
+	self:DropPreselect(live.id)
 	db().live = nil
 	changed("award")
 	return nil
@@ -1089,6 +1296,7 @@ function SK.Session:Disenchant()
 		SK.Chat:Whisper(enchanter, "Disenchant " .. shownItem(live) .. ". Open trade.")
 	end
 	db().note = SK.Item.Display(live) .. " is in Needs Trade for " .. enchanter .. ". The list does not move."
+	self:DropPreselect(live.id)
 	db().live = nil
 	changed("disenchant")
 	return nil
@@ -1128,7 +1336,20 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 		return
 	end
 	if state == "clear" or not link or link == "" then
+		local old = db().live
 		db().live = nil
+		if old and old.id then
+			local still = false
+			for i = 1, #board do
+				if board[i].id == old.id then
+					still = true
+					break
+				end
+			end
+			if not still then
+				self:DropPreselect(old.id)
+			end
+		end
 		changed("remote")
 		return
 	end
@@ -1139,13 +1360,18 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 		end
 	end
 	local info = SK.Item.Describe(link)
-	local listId, listName, teamId, realLink = string.match(link, "^([^\031]*)\031([^\031]*)\031([^\031]*)\031(.*)$")
+	local listId, listName, teamId, itemId, realLink = string.match(link, "^([^\031]*)\031([^\031]*)\031([^\031]*)\031([^\031]*)\031(.*)$")
+	if not realLink then
+		listId, listName, teamId, realLink = string.match(link, "^([^\031]*)\031([^\031]*)\031([^\031]*)\031(.*)$")
+		itemId = nil
+	end
 	if realLink then
 		link = realLink
 		info = SK.Item.Describe(link)
 	end
 	local ends = tonumber(endsAt) or 0
 	db().live = {
+		id = itemId ~= "" and itemId or nil,
 		link = info.link or link,
 		name = info.name or "Loading item...",
 		icon = info.icon,
@@ -1163,6 +1389,7 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 		teamName = SK.Teams and SK.Teams:TeamName() or nil,
 	}
 	changed("remote")
+	self:CommitPreselect()
 	if SK.UI and SK.UI.ShowRollPopup then
 		SK.UI.ShowRollPopup("remote")
 	end
@@ -1513,6 +1740,37 @@ function SK.Session:AnnounceBossLoot()
 	end
 end
 
+local function lootKey(itemID, link)
+	if itemID then
+		return "id:" .. tostring(itemID)
+	end
+	if type(link) == "string" and link ~= "" then
+		return "link:" .. link
+	end
+	return nil
+end
+
+local function holdLoot(held, itemID, link)
+	local key = lootKey(itemID, link)
+	if not key then
+		return
+	end
+	held[key] = (held[key] or 0) + 1
+end
+
+local function alreadyHeld(held, itemID, link)
+	local key = lootKey(itemID, link)
+	if not key then
+		return false
+	end
+	local count = held[key]
+	if not count or count < 1 then
+		return false
+	end
+	held[key] = count - 1
+	return true
+end
+
 function SK.Session:AutoLoot()
 	if not self:IsOfficer() or not masterLootOn() then
 		return
@@ -1528,12 +1786,20 @@ function SK.Session:AutoLoot()
 	local slots = GetNumLootItems and GetNumLootItems() or 0
 	local added = 0
 	local waiting = db().waiting
+	local held = {}
+	for i = 1, #waiting do
+		holdLoot(held, waiting[i].itemID, waiting[i].raw or waiting[i].link)
+	end
+	local live = db().live
+	if live then
+		holdLoot(held, live.itemID, live.raw or live.link)
+	end
 	for slot = 1, slots do
 		if lootSlotIsItem(slot) then
 			local link = GetLootSlotLink(slot)
 			local info = SK.Item.Describe(link)
 			local quality = slotQuality(link, info)
-			if quality and quality >= floor then
+			if quality and quality >= floor and not alreadyHeld(held, info.itemID, link) then
 				local id = "i" .. tostring(time()) .. tostring(#waiting + 1) .. tostring(slot)
 				local entry = {
 					id = id,

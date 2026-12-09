@@ -268,8 +268,23 @@ local function onAddon(prefix, text, _, sender)
 		if sender ~= me and SK.Session:IsOfficer() then
 			SK.Sync:Broadcast()
 			SK.Sync:BroadcastSettings()
+			SK.Sync:BroadcastWaiting()
 			if SK.Gargul then
 				SK.Gargul:Broadcast()
+			end
+		end
+		return
+	end
+	if kind == "W" then
+		if sender ~= me and not SK.Session:IsOfficer() then
+			local op, rest = string.match(text, "^W,([%a]+),(.*)$")
+			if op == "clear" then
+				SK.Session:ApplyBoardClear(rest)
+			elseif op == "add" then
+				local id, listId, listName, link = string.match(rest or "", "^([^\031]*)\031([^\031]*)\031([^\031]*)\031(.*)$")
+				if id and id ~= "" then
+					SK.Session:ApplyBoardAdd(id, listId, listName, link)
+				end
 			end
 		end
 		return
@@ -456,6 +471,7 @@ function SK.Sync:BroadcastSession(reason)
 			live.listId or "",
 			live.listName or "",
 			live.teamId or "",
+			live.id or "",
 			linkBody,
 		}, "\031")
 		local payload = string.format("V,%s,%s,%s,%s,%s", live.state or "open", tostring(live.endsAt or 0), tier, names, packed)
@@ -464,6 +480,7 @@ function SK.Sync:BroadcastSession(reason)
 				live.listId or "",
 				live.listName or "",
 				live.teamId or "",
+				live.id or "",
 				live.name or "item",
 			}, "\031")
 			payload = string.format("V,%s,%s,%s,%s,%s", live.state or "open", tostring(live.endsAt or 0), tier, names, shortPacked)
@@ -472,6 +489,39 @@ function SK.Sync:BroadcastSession(reason)
 		return
 	end
 	send("V,clear,,,,,")
+end
+
+local function waitingAdd(item)
+	local link = item.raw or item.link or item.name or ""
+	link = string.gsub(link, "\031", "")
+	local function pack(body)
+		return "W,add," .. table.concat({
+			item.id or "",
+			item.listId or "",
+			item.listName or "",
+			body,
+		}, "\031")
+	end
+	local text = pack(link)
+	if #text > 240 then
+		local short = item.name or "item"
+		if item.itemID then
+			short = "|Hitem:" .. tostring(item.itemID) .. "|h[" .. (item.name or "item") .. "]|h"
+		end
+		text = pack(short)
+	end
+	return text
+end
+
+function SK.Sync:BroadcastWaiting()
+	if not SK.Session:IsOfficer() or not channel() then
+		return
+	end
+	local waiting = SK.Session:Waiting()
+	send("W,clear," .. tostring(#waiting))
+	for i = 1, #waiting do
+		send(waitingAdd(waiting[i]))
+	end
 end
 
 function SK.Sync:SendResponse(choice, roll)
@@ -544,8 +594,16 @@ SK.Events:On("SK_SETTINGS", function()
 end)
 
 SK.Events:On("SK_SESSION", function(reason)
-	if reason == "start" or reason == "rolloff" or reason == "item" or reason == "close" or reason == "award" or reason == "cancel" or reason == "disenchant" then
+	if reason == "cancel" then
+		SK.Sync:BroadcastWaiting()
 		SK.Sync:BroadcastSession(reason)
+		return
+	end
+	if reason == "start" or reason == "rolloff" or reason == "item" or reason == "close" or reason == "award" or reason == "disenchant" then
+		SK.Sync:BroadcastSession(reason)
+	end
+	if reason == "queue" or reason == "start" then
+		SK.Sync:BroadcastWaiting()
 	end
 end)
 

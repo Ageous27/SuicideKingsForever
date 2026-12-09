@@ -10,6 +10,7 @@ SK.UI.windows = {}
 SK.UI.titles = {}
 SK.UI.entries = {
 	{ id = "list", label = "List", officer = false },
+	{ id = "loot", label = "Loot", officer = false },
 	{ id = "import", label = "Import", officer = true },
 	{ id = "rolls", label = "Rolls", officer = true },
 	{ id = "history", label = "History", officer = false },
@@ -18,6 +19,7 @@ SK.UI.entries = {
 
 local GROUP = {
 	list = "main",
+	loot = "loot",
 	import = "main",
 	history = "main",
 	settings = "main",
@@ -310,6 +312,7 @@ SlashCmdList.SKF = function(msg)
 	end
 	local page = {
 		list = "list",
+		loot = "loot",
 		import = "import",
 		reconcile = "list",
 		history = "history",

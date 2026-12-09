@@ -2552,6 +2552,206 @@ test("locking the raid pulls the raid name and class", function()
 	solo()
 end)
 
+local function resetLoot()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	session.picks = {}
+	session.selected = nil
+	SK.Events:Fire("LOOT_CLOSED")
+end
+
+test("opening a corpse queues items at or above the auto-add quality", function()
+	solo()
+	resetLoot()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "master"
+	group.lootRaid = 1
+	group.raidUnits = { raid1 = true }
+	applyGroup()
+	SK.Settings:Get().autoAdd = true
+	SK.Settings:Get().autoQuality = 2
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local grey = "|cff9d9d9d|Hitem:1|h[Grey Scrap]|h|r"
+	local sent = {}
+	C_ChatInfo = {
+		SendAddonMessage = function(_, text)
+			table.insert(sent, text)
+		end,
+	}
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function(slot)
+		if slot == 1 then
+			return grey
+		end
+		return green
+	end
+	GetLootSlotType = nil
+	SK.Events:Fire("LOOT_OPENED")
+	local waiting = SK.Session:Waiting()
+	assert(#waiting == 1, tostring(#waiting))
+	assert(waiting[1].name == "Green Sword", tostring(waiting[1].name))
+	assert(waiting[1].itemID == 12345, tostring(waiting[1].itemID))
+	local sawClear, sawAdd, sawGrey = false, false, false
+	for i = 1, #sent do
+		if sent[i] == "W,clear,1" then
+			sawClear = true
+		end
+		if string.sub(sent[i], 1, 6) == "W,add," and string.find(sent[i], waiting[1].id, 1, true) then
+			sawAdd = true
+		end
+		if string.find(sent[i], "Grey Scrap", 1, true) then
+			sawGrey = true
+		end
+	end
+	assert(sawClear, "missing waiting clear")
+	assert(sawAdd, "missing waiting add")
+	assert(not sawGrey, "grey was broadcast")
+	SK.Events:Fire("LOOT_CLOSED")
+	sent = {}
+	SK.Events:Fire("LOOT_OPENED")
+	assert(#SK.Session:Waiting() == 1, tostring(#SK.Session:Waiting()))
+	SK.Events:Fire("LOOT_CLOSED")
+	local kept = waiting[1]
+	SK.Saved:Session().waiting = {}
+	SK.Saved:Session().live = { itemID = kept.itemID, raw = green, link = green, state = "closed" }
+	SK.Events:Fire("LOOT_OPENED")
+	assert(#SK.Session:Waiting() == 0, tostring(#SK.Session:Waiting()))
+	SK.Events:Fire("LOOT_CLOSED")
+	SK.Saved:Session().live = nil
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function()
+		return green
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	assert(#SK.Session:Waiting() == 2, tostring(#SK.Session:Waiting()))
+	GetNumLootItems = nil
+	GetLootSlotLink = nil
+	C_ChatInfo = nil
+	resetLoot()
+	solo()
+end)
+
+test("a popup choice replaces the current response until the roll ends", function()
+	clearList()
+	add("Ageous", "Warrior")
+	openLive()
+	SK.Session:Respond("Ageous", "Bid", nil, "chat")
+	SK.Session:Respond("Ageous", "Pass", nil, "popup")
+	local rows = SK.Session:Live().responses
+	assert(#rows == 1, tostring(#rows))
+	assert(rows[1].choice == "Pass", rows[1].choice)
+	assert(rows[1].roll == nil)
+	SK.Session:Respond("Ageous", "MS", 40, "popup")
+	SK.Session:Respond("Ageous", "OS", 22, "popup")
+	rows = SK.Session:Live().responses
+	assert(#rows == 1, tostring(#rows))
+	assert(rows[1].choice == "OS", rows[1].choice)
+	assert(rows[1].roll == 22, tostring(rows[1].roll))
+	now = now + 4
+	SK.Session:Respond("Ageous", "MS", 10, "roll")
+	rows = SK.Session:Live().responses
+	assert(#rows == 2, tostring(#rows))
+	assert(rows[1].choice == "OS", rows[1].choice)
+	assert(rows[2].choice == "Duplicate", rows[2].choice)
+	solo()
+end)
+
+test("a stored choice is submitted when the roll starts", function()
+	clearList()
+	add("Ageous", "Warrior", "Present")
+	solo()
+	resetLoot()
+	local err = SK.Session:Queue("|cff1eff00|Hitem:12345|h[Green Sword]|h|r")
+	assert(not err, tostring(err))
+	local item = SK.Session:Selected()
+	assert(item and item.listId, "waiting item has no list")
+	SK.Session:SetPreselect(item.id, "Pass")
+	err = SK.Session:Start()
+	assert(not err, tostring(err))
+	local live = SK.Session:Live()
+	assert(live.id == item.id, tostring(live.id))
+	assert(#live.responses == 1, tostring(#live.responses))
+	assert(live.responses[1].choice == "Pass", live.responses[1].choice)
+	assert(live.responses[1].name == "Ageous", live.responses[1].name)
+	SK.Session:Cancel()
+	resetLoot()
+	err = SK.Session:Queue("|cff1eff00|Hitem:12345|h[Green Sword]|h|r")
+	assert(not err, tostring(err))
+	item = SK.Session:Selected()
+	SK.Session:SetPreselect(item.id, "MS")
+	local rolled
+	local previous = RandomRoll
+	RandomRoll = function(_, high)
+		rolled = high
+	end
+	err = SK.Session:Start()
+	RandomRoll = previous
+	assert(not err, tostring(err))
+	assert(rolled == 100, tostring(rolled))
+	SK.Events:Fire("CHAT_MSG_SYSTEM", "You rolls 55 (1-100).")
+	live = SK.Session:Live()
+	assert(live.responses[1].choice == "MS", live.responses[1].choice)
+	assert(live.responses[1].roll == 55, tostring(live.responses[1].roll))
+	resetLoot()
+	solo()
+end)
+
+test("a disallowed preselect is ignored and a roll-off does not use it", function()
+	clearList()
+	add("Ageous", "Warrior", "Bench")
+	solo()
+	resetLoot()
+	local err = SK.Session:Queue("|cff1eff00|Hitem:99|h[Bench Sword]|h|r")
+	assert(not err, tostring(err))
+	local item = SK.Session:Selected()
+	SK.Session:SetPreselect(item.id, "MS")
+	local rolled = false
+	local previous = RandomRoll
+	RandomRoll = function()
+		rolled = true
+	end
+	err = SK.Session:Start()
+	RandomRoll = previous
+	assert(not err, tostring(err))
+	assert(not rolled, "bench preselect rolled")
+	assert(#SK.Session:Live().responses == 0, tostring(#SK.Session:Live().responses))
+	resetLoot()
+	clearList()
+	add("Ageous", "Warrior", "Present")
+	openLive()
+	local live = SK.Session:Live()
+	live.id = "i-roll"
+	live.state = "rolloff"
+	live.rolloff = { tier = "Roll", names = { ageous = true } }
+	SK.Session:SetPreselect(live.id, "MS")
+	assert(SK.Session:CommitPreselect() == nil)
+	assert(#live.responses == 0, tostring(#live.responses))
+	resetLoot()
+	solo()
+end)
+
+test("a cancelled popup roll does not record the late dice line", function()
+	clearList()
+	add("Ageous", "Warrior")
+	openLive()
+	SK.Chat:RollFor("MS")
+	SK.Chat:CancelPendingRoll()
+	SK.Session:Respond("Ageous", "Pass", nil, "popup")
+	SK.Events:Fire("CHAT_MSG_SYSTEM", "You rolls 47 (1-100).")
+	local rows = SK.Session:Live().responses
+	assert(#rows == 1, tostring(#rows))
+	assert(rows[1].choice == "Pass", rows[1].choice)
+	assert(rows[1].roll == nil)
+	solo()
+end)
+
 if failed > 0 then
 	report(tostring(failed) .. " failed")
 	os.exit(1)
