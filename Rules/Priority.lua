@@ -101,6 +101,8 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	local unseededMs = {}
 	local unseededOs = {}
 	local duplicates = {}
+	local lates = {}
+	local loose = {}
 	local allowed
 	local tierOnly
 	if rolloff and rolloff.names then
@@ -110,7 +112,9 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	for i = 1, #(responses or {}) do
 		local row = responses[i]
 		local key = string.lower(row.name)
-		if row.duplicate or row.choice == "Duplicate" then
+		if row.late then
+			table.insert(lates, row)
+		elseif row.duplicate or row.choice == "Duplicate" then
 			if not allowed or allowed[key] then
 				table.insert(duplicates, row)
 			end
@@ -126,6 +130,8 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 				if row.unseeded then
 					table.insert(unseededBids, row)
 				end
+			elseif choice == "Bid" then
+				table.insert(loose, row)
 			elseif choice == "MS" or choice == "Roll" then
 				table.insert(ms, row)
 				if row.unseeded then
@@ -305,9 +311,11 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 		end
 	end
 	appendAll(ordered, showBids)
+	appendAll(ordered, loose)
 	appendAll(ordered, showMs)
 	appendAll(ordered, showOs)
 	appendAll(ordered, showPasses)
 	appendAll(ordered, showDuplicates)
+	appendAll(ordered, lates)
 	return { ordered = ordered, winner = winner, tie = tie }
 end

@@ -1,5 +1,5 @@
 local frame = SK.UI:CreateWindow("rolls", "Rolls")
-frame:SetSize(720, 500)
+frame:SetSize(576, 400)
 local body = frame.body
 
 local BOX = {
@@ -35,18 +35,30 @@ end
 
 local left = CreateFrame("Frame", nil, body)
 left:SetPoint("TOPLEFT", 0, 0)
-left:SetPoint("BOTTOMLEFT", 0, 78)
-left:SetWidth(250)
+left:SetPoint("BOTTOMLEFT", 0, 62)
+left:SetWidth(200)
 
 local waitingBox = sectionBox(left)
 waitingBox:SetPoint("TOPLEFT", 0, 0)
 waitingBox:SetPoint("TOPRIGHT", 0, 0)
-waitingBox:SetHeight(188)
+waitingBox:SetHeight(150)
 if waitingBox.SetClipsChildren then
 	waitingBox:SetClipsChildren(true)
 end
+local clearWaitingBtn = CreateFrame("Button", nil, waitingBox, "UIPanelButtonTemplate")
+clearWaitingBtn:SetSize(86, 18)
+clearWaitingBtn:SetPoint("TOPRIGHT", -6, -5)
+clearWaitingBtn:SetText("Remove all")
+if clearWaitingBtn.SetNormalFontObject and GameFontHighlightSmall then
+	clearWaitingBtn:SetNormalFontObject(GameFontHighlightSmall)
+end
+if clearWaitingBtn.SetFrameLevel then
+	clearWaitingBtn:SetFrameLevel((waitingBox:GetFrameLevel() or 0) + 5)
+end
 local waitingTitle = waitingBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 waitingTitle:SetPoint("TOPLEFT", 10, -8)
+waitingTitle:SetPoint("RIGHT", clearWaitingBtn, "LEFT", -4, 0)
+waitingTitle:SetJustifyH("LEFT")
 waitingTitle:SetText("Waiting")
 local waitingScroll, waitingContent = scrollArea(waitingBox)
 waitingScroll:SetPoint("TOPLEFT", 8, -28)
@@ -150,12 +162,12 @@ deBtn:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, -40)
 deBtn:SetText("Disenchant")
 
 local ROLL_COLS = {
-	{ field = "num", text = "#", x = 4, w = 22 },
-	{ field = "name", text = "Name", x = 28, w = 110 },
-	{ field = "response", text = "Response", x = 140, w = 78 },
-	{ field = "roll", text = "Roll", x = 220, w = 36 },
-	{ field = "pos", text = "Pos", x = 258, w = 36 },
-	{ field = "result", text = "Result", x = 296, w = 120 },
+	{ field = "num", text = "#", x = 2, w = 16 },
+	{ field = "name", text = "Name", x = 20, w = 80 },
+	{ field = "response", text = "Response", x = 102, w = 62 },
+	{ field = "roll", text = "Roll", x = 166, w = 28 },
+	{ field = "pos", text = "Pos", x = 196, w = 26 },
+	{ field = "result", text = "Result", x = 224, w = 96 },
 }
 
 local headerRow = CreateFrame("Frame", nil, right)
@@ -178,10 +190,11 @@ local liveScroll, liveContent = scrollArea(liveBox)
 liveScroll:SetPoint("TOPLEFT", 6, -6)
 liveScroll:SetPoint("BOTTOMRIGHT", -8, 6)
 
-local note = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+local note = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 note:SetPoint("BOTTOMLEFT", 4, 28)
 note:SetPoint("BOTTOMRIGHT", -4, 28)
 note:SetJustifyH("LEFT")
+note:SetTextColor(1, 1, 1)
 note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a row, then click Remove.")
 
 local function makeButton(text, width, x)
@@ -192,9 +205,10 @@ local function makeButton(text, width, x)
 	return button
 end
 
-local startBtn = makeButton("Start", 80, 0)
-local endBtn = makeButton("End", 70, 88)
-local cancelBtn = makeButton("Cancel", 80, 166)
+local startBtn = makeButton("Start", 64, 0)
+local endBtn = makeButton("End", 56, 68)
+local cancelBtn = makeButton("Cancel", 64, 128)
+local lockBtn = makeButton("Lock raid", 88, 196)
 
 local blockLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 blockLabel:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -372,7 +386,7 @@ local function responseButton(index)
 		return button
 	end
 	button = CreateFrame("Button", nil, liveContent)
-	button:SetSize(420, 18)
+	button:SetSize(320, 18)
 	button:SetPoint("TOPLEFT", 0, -((index - 1) * 18))
 	button.bg = button:CreateTexture(nil, "BACKGROUND")
 	button.bg:SetAllPoints()
@@ -403,6 +417,12 @@ local function hideFrom(store, index)
 end
 
 local function resultText(row, winner)
+	if row.noRoll then
+		return "No Roll"
+	end
+	if row.late then
+		return "LATE"
+	end
 	if row.duplicate or row.choice == "Duplicate" then
 		return ""
 	end
@@ -655,6 +675,7 @@ function refresh()
 	hideFrom(waitingButtons, #waiting + 1)
 	waitingContent:SetHeight(math.max(18, #waiting * 18))
 	waitingTitle:SetText("Waiting")
+	clearWaitingBtn:SetEnabled(officer and #waiting > 0 and true or false)
 
 	local trades = SK.Session:NeedsTrade()
 	for i = 1, #trades do
@@ -705,15 +726,51 @@ function refresh()
 		if decision and decision.ordered then
 			ordered = decision.ordered
 		end
+		local rows = {}
+		local seen = {}
 		for i = 1, #ordered do
-			local row = ordered[i]
+			rows[i] = ordered[i]
+			seen[string.lower(ordered[i].name or "")] = true
+		end
+		for i = 1, #(live.responses or {}) do
+			local row = live.responses[i]
+			local key = string.lower(row.name or "")
+			if row.choice == "Bid" and key ~= "" and not seen[key] then
+				table.insert(rows, row)
+				seen[key] = true
+			end
+		end
+		if not collecting and SK.Session.AbsentRolls then
+			local missing = SK.Session:AbsentRolls()
+			for i = 1, #missing do
+				table.insert(rows, missing[i])
+			end
+		end
+		for i = 1, #rows do
+			local row = rows[i]
 			local button = responseButton(i)
 			local listRow = SK.List:Find(row.name)
 			local duplicate = row.duplicate or row.choice == "Duplicate"
 			local mustRoll = row.choice == "Bid" and not row.roll and not duplicate and (row.unseeded or SK.Session:PugInRaid())
 			button.num:SetText(tostring(i))
 			button.name:SetText(row.name .. SK.Session:PlusSuffix(row.name))
-			if duplicate then
+			if row.noRoll then
+				button.num:SetTextColor(0.6, 0.6, 0.6)
+				button.response:SetText("-")
+				button.roll:SetText("-")
+				button.pos:SetText("-")
+				button.result:SetText("No Roll")
+				button.response:SetTextColor(0.6, 0.6, 0.6)
+				button.roll:SetTextColor(0.6, 0.6, 0.6)
+				button.pos:SetTextColor(0.6, 0.6, 0.6)
+				button.result:SetTextColor(0.6, 0.6, 0.6)
+				button.strike:Hide()
+				local quiet = listRow and listRow.class or row.class
+				button.name:SetTextColor(classColor(quiet))
+				button:SetScript("OnClick", nil)
+				paint(button, false, false)
+				button:Show()
+			elseif duplicate then
 				button.name:SetTextColor(0.55, 0.55, 0.55)
 				button.num:SetTextColor(0.55, 0.55, 0.55)
 				button.response:SetTextColor(0.55, 0.55, 0.55)
@@ -741,9 +798,17 @@ function refresh()
 				end
 				button.strike:Hide()
 			end
+			if row.noRoll then
+			else
 			button.roll:SetText(row.roll and tostring(row.roll) or "-")
 			button.pos:SetText(row.position and tostring(row.position) or "-")
 			button.result:SetText(resultText(row, chosen))
+			if row.late then
+				button.response:SetTextColor(1, 0.2, 0.2)
+				button.roll:SetTextColor(1, 0.2, 0.2)
+				button.pos:SetTextColor(1, 0.2, 0.2)
+				button.result:SetTextColor(1, 0.2, 0.2)
+			end
 			paint(button, (not duplicate) and chosen and chosen.name == row.name, mustRoll)
 			button:SetScript("OnClick", function()
 				if duplicate then
@@ -754,10 +819,11 @@ function refresh()
 				end
 			end)
 			button:Show()
+			end
 		end
-		hideFrom(liveButtons, #ordered + 1)
-		liveContent:SetWidth(420)
-		liveContent:SetHeight(math.max(18, #ordered * 18))
+		hideFrom(liveButtons, #rows + 1)
+		liveContent:SetWidth(320)
+		liveContent:SetHeight(math.max(18, #rows * 18))
 		local many = SK.Teams and #SK.Teams:Lists() > 1
 		local listLabel = many and live.listName or ""
 		if listLabel == "" then
@@ -777,8 +843,25 @@ function refresh()
 		end
 	end
 
+	local selectedItem = SK.Session:Selected()
+	if selectedItem and SK.Teams then
+		SK.Teams:Assign(selectedItem)
+	end
+	local needsList = selectedItem and SK.Teams and not selectedItem.listId and #SK.Teams:Lists() > 1
+	local function rollSentence(item)
+		if not item or not item.listName or item.listName == "" then
+			return nil
+		end
+		return "Roll " .. SK.Item.Display(item) .. " for " .. item.listName .. " list."
+	end
+	note:SetTextColor(1, 1, 1)
+	local sentence = rollSentence(live) or rollSentence(selectedItem)
 	if message ~= "" then
 		note:SetText(message)
+	elseif sentence then
+		note:SetText(sentence)
+	elseif needsList then
+		note:SetText("Right-click the item and pick a list.")
 	else
 		local sessionNote = SK.Session:Note()
 		if sessionNote ~= "" then
@@ -787,16 +870,12 @@ function refresh()
 			note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a row, then click Remove.")
 		end
 	end
-	local selectedItem = SK.Session:Selected()
-	if selectedItem and SK.Teams then
-		SK.Teams:Assign(selectedItem)
-	end
-	local listReady = (not selectedItem) or selectedItem.listId
-	startBtn:SetEnabled(officer and not live and selectedItem ~= nil and listReady)
-	endBtn:SetEnabled(officer and not not collecting)
-	awardBtn:SetEnabled(officer and live and not collecting and chosen ~= nil)
-	deBtn:SetEnabled(officer and live and not collecting)
-	cancelBtn:SetEnabled(officer and live and not collecting)
+	startBtn:SetEnabled(officer and not live and selectedItem ~= nil and not needsList)
+	endBtn:SetEnabled(officer and collecting and true or false)
+	awardBtn:SetEnabled(officer and live and not collecting and chosen ~= nil and true or false)
+	deBtn:SetEnabled(officer and live and not collecting and true or false)
+	cancelBtn:SetEnabled(officer and live and not collecting and true or false)
+	lockBtn:SetEnabled(officer and not SK.Session:IsLocked() and true or false)
 	blockCheck:SetChecked(SK.Gargul and SK.Gargul:BlockRollOff() and true or false)
 end
 
@@ -819,6 +898,40 @@ end)
 cancelBtn:SetScript("OnClick", function()
 	message = SK.Session:Cancel() or ""
 	refresh()
+end)
+lockBtn:SetScript("OnClick", function()
+	if SK.Session:IsLocked() then
+		return
+	end
+	message = SK.Session:LockRaid() or "Raid locked."
+	refresh()
+end)
+
+StaticPopupDialogs["SKF_CLEAR_WAITING"] = {
+	text = "Remove all items from Waiting?",
+	button1 = "Remove all",
+	button2 = "Cancel",
+	OnAccept = function()
+		local err = SK.Session:ClearWaiting()
+		if err then
+			message = err
+		else
+			message = ""
+		end
+		hideRemoveMenu()
+		refresh()
+	end,
+	timeout = 0,
+	whileDead = true,
+	hideOnEscape = true,
+	preferredIndex = 3,
+}
+clearWaitingBtn:SetScript("OnClick", function()
+	if not SK.Session:IsOfficer() or #SK.Session:Waiting() == 0 then
+		return
+	end
+	hideRemoveMenu()
+	StaticPopup_Show("SKF_CLEAR_WAITING")
 end)
 
 local lastLink = ""
@@ -1099,6 +1212,9 @@ SK.Events:On("SK_LIST_CHANGED", function(action)
 	if action == "endraid" then
 		blockCheck:SetChecked(false)
 	end
+	if frame:IsShown() then
+		refresh()
+	end
 end)
 SK.Events:On("SK_OFFICER", function()
 	if frame:IsShown() then
@@ -1112,7 +1228,12 @@ pcall(function()
 		end
 	end)
 end)
-frame:SetScript("OnHide", hideRemoveMenu)
+frame:SetScript("OnHide", function()
+	hideRemoveMenu()
+	if StaticPopup_Hide then
+		StaticPopup_Hide("SKF_CLEAR_WAITING")
+	end
+end)
 frame:SetScript("OnShow", function()
 	hookItemClicks()
 	if SK.Item and SK.Item.RefreshSession then

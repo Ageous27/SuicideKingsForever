@@ -1,48 +1,6 @@
 local frame = SK.UI:CreateWindow("settings", "Settings")
-frame:SetSize(1100, 768)
+frame:SetSize(1100, 780)
 local body = frame.body
-
-local dropLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-dropLabel:SetPoint("TOPLEFT", 4, -8)
-dropLabel:SetText("Bid drop")
-
-local lastBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
-lastBtn:SetSize(120, 22)
-lastBtn:SetPoint("TOPLEFT", 4, -32)
-lastBtn:SetText("Last place")
-
-local belowBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
-belowBtn:SetSize(220, 22)
-belowBtn:SetPoint("LEFT", lastBtn, "RIGHT", 8, 0)
-belowBtn:SetText("Below lowest bidder")
-
-local function showBidDropTip(owner)
-	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-	GameTooltip:SetText("Bid drop")
-	GameTooltip:AddLine("Last place moves the winner to the bottom of that list. A sole bidder goes last.", 1, 1, 1, true)
-	GameTooltip:AddLine("Below lowest bidder moves the winner to the spot just under the lowest other bidder. A sole bidder still goes last.", 1, 1, 1, true)
-	GameTooltip:AddLine("Someone set to hold keeps their position. The winner can still move past them. Only the list this item is on moves.", 1, 1, 1, true)
-	GameTooltip:Show()
-	SK.UI.LiftTooltip()
-end
-
-local function hookBidDropTip(owner)
-	owner:SetScript("OnEnter", function(self)
-		showBidDropTip(self)
-	end)
-	owner:SetScript("OnLeave", function()
-		GameTooltip:Hide()
-	end)
-end
-
-hookBidDropTip(lastBtn)
-hookBidDropTip(belowBtn)
-
-local dropHit = CreateFrame("Frame", nil, body)
-dropHit:SetPoint("TOPLEFT", 0, -4)
-dropHit:SetSize(84, 22)
-dropHit:EnableMouse(true)
-hookBidDropTip(dropHit)
 
 local function choiceMark(button)
 	local bar = button:CreateTexture(nil, "OVERLAY")
@@ -92,52 +50,49 @@ local function paintChoice(button, selected, officer)
 	end
 end
 
-choiceMark(lastBtn)
-choiceMark(belowBtn)
-
 local timerLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-timerLabel:SetPoint("TOPLEFT", 4, -72)
+timerLabel:SetPoint("TOPLEFT", 4, -308)
 timerLabel:SetText("Roll timer seconds")
 
 local timerBox = CreateFrame("EditBox", nil, body, "InputBoxTemplate")
 timerBox:SetSize(60, 20)
-timerBox:SetPoint("TOPLEFT", 160, -70)
+timerBox:SetPoint("TOPLEFT", 160, -306)
 timerBox:SetAutoFocus(false)
 timerBox:SetNumeric(true)
 timerBox:SetMaxLetters(3)
 
 local countLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-countLabel:SetPoint("TOPLEFT", 4, -104)
+countLabel:SetPoint("TOPLEFT", 4, -334)
 countLabel:SetText("Countdown seconds")
 
 local countBox = CreateFrame("EditBox", nil, body, "InputBoxTemplate")
 countBox:SetSize(60, 20)
-countBox:SetPoint("TOPLEFT", 160, -102)
+countBox:SetPoint("TOPLEFT", 160, -332)
 countBox:SetAutoFocus(false)
 countBox:SetNumeric(true)
 countBox:SetMaxLetters(2)
 
 local note = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-note:SetPoint("TOPLEFT", 4, -140)
+note:SetPoint("TOPLEFT", 4, -360)
 note:SetWidth(460)
 note:SetJustifyH("LEFT")
 note:SetJustifyV("TOP")
 note:SetWordWrap(true)
 note:SetHeight(32)
-note:SetText("Start reads the timer. Award reads bid drop. Changing the timer leaves an item that is already live on the timer it started with. Disenchant sends the item to the assigned disenchanter.")
+note:SetText("Start reads the timer. Award reads list behavior. Changing the timer leaves an item that is already live on the timer it started with. Disenchant sends the item to the assigned disenchanter.")
 
 local deLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-deLabel:SetPoint("TOPLEFT", 4, -176)
+deLabel:SetPoint("TOPLEFT", 4, -400)
 deLabel:SetText("Disenchanter")
 
 local deBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
 deBtn:SetSize(180, 22)
-deBtn:SetPoint("TOPLEFT", 160, -172)
+deBtn:SetPoint("TOPLEFT", 160, -396)
 deBtn:SetText("None")
 
 local autoCheck = CreateFrame("CheckButton", nil, body)
 autoCheck:SetSize(24, 24)
-autoCheck:SetPoint("TOPLEFT", 0, -208)
+autoCheck:SetPoint("TOPLEFT", 0, -428)
 autoCheck:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
 autoCheck:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
 autoCheck:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
@@ -149,7 +104,7 @@ autoLabel:SetText("Auto add items when master looter")
 
 local bossCheck = CreateFrame("CheckButton", nil, body)
 bossCheck:SetSize(24, 24)
-bossCheck:SetPoint("TOPLEFT", 0, -238)
+bossCheck:SetPoint("TOPLEFT", 0, -458)
 bossCheck:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
 bossCheck:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
 bossCheck:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
@@ -159,25 +114,16 @@ local bossLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 bossLabel:SetPoint("LEFT", bossCheck, "RIGHT", 2, 0)
 bossLabel:SetText("Announce Boss Loot in Raid Chat")
 
-local qualLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-qualLabel:SetPoint("TOPLEFT", 4, -276)
-qualLabel:SetText("Auto add quality")
-
-local qualBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
-qualBtn:SetSize(180, 22)
-qualBtn:SetPoint("TOPLEFT", 160, -272)
-qualBtn:SetText("Uncommon")
-
 local opacityLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-opacityLabel:SetPoint("TOPLEFT", 4, -508)
+opacityLabel:SetPoint("TOPLEFT", 4, -524)
 opacityLabel:SetText("Background opacity")
 
 local opacityValue = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-opacityValue:SetPoint("TOPLEFT", 400, -508)
+opacityValue:SetPoint("TOPLEFT", 400, -524)
 opacityValue:SetText("95%")
 
 local opacitySlider = CreateFrame("Slider", nil, body)
-opacitySlider:SetPoint("TOPLEFT", 160, -504)
+opacitySlider:SetPoint("TOPLEFT", 160, -520)
 opacitySlider:SetSize(220, 16)
 opacitySlider:SetOrientation("HORIZONTAL")
 opacitySlider:SetMinMaxValues(0, 100)
@@ -200,13 +146,13 @@ local STATUS_ROWS = {
 }
 
 local statusHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-statusHead:SetPoint("TOPLEFT", 4, -310)
+statusHead:SetPoint("TOPLEFT", 4, -160)
 statusHead:SetText("Bench, Absent, and No-call")
 
 local statusWidgets = {}
 for i = 1, #STATUS_ROWS do
 	local info = STATUS_ROWS[i]
-	local y = -334 - (i - 1) * 30
+	local y = -182 - (i - 1) * 26
 	local label = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	label:SetPoint("TOPLEFT", 4, y)
 	label:SetWidth(140)
@@ -264,16 +210,79 @@ for i = 1, #STATUS_ROWS do
 end
 
 local statusNote = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-statusNote:SetPoint("TOPLEFT", 4, -424)
+statusNote:SetPoint("TOPLEFT", 4, -260)
 statusNote:SetWidth(460)
 statusNote:SetJustifyH("LEFT")
 statusNote:SetJustifyV("TOP")
 statusNote:SetWordWrap(true)
-statusNote:SetHeight(44)
+statusNote:SetHeight(40)
 statusNote:SetText("Hold and Raise apply when the status is set. Demote sets Hold, and moves them down that many positions on each list when you lock. Last place stays last.")
 
+local BEHAVIOR_ROWS = {
+	{ label = "Bid", choice = "Bid" },
+	{ label = "MS", choice = "MS" },
+	{ label = "OS", choice = "OS" },
+}
+
+local behaviorHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+behaviorHead:SetPoint("TOPLEFT", 4, -4)
+behaviorHead:SetText("List Behavior")
+
+local behaviorWidgets = {}
+for i = 1, #BEHAVIOR_ROWS do
+	local info = BEHAVIOR_ROWS[i]
+	local y = -26 - (i - 1) * 26
+	local label = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	label:SetPoint("TOPLEFT", 4, y)
+	label:SetWidth(36)
+	label:SetJustifyH("LEFT")
+	label:SetText(info.label)
+	local function modeButton(text, width, x)
+		local button = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
+		button:SetSize(width, 22)
+		button:SetPoint("TOPLEFT", x, y + 2)
+		button:SetText(text)
+		return button
+	end
+	local lastPlaceBtn = modeButton("Last Place", 92, 40)
+	local downBtn = modeButton("-1", 36, 136)
+	local belowBidBtn = modeButton("Below lowest bidder", 148, 176)
+	local noneBtn = modeButton("No Change", 96, 328)
+	choiceMark(lastPlaceBtn)
+	choiceMark(downBtn)
+	choiceMark(belowBidBtn)
+	choiceMark(noneBtn)
+	lastPlaceBtn:SetScript("OnClick", function()
+		SK.Settings:SetListBehavior(info.choice, "last")
+	end)
+	downBtn:SetScript("OnClick", function()
+		SK.Settings:SetListBehavior(info.choice, "down")
+	end)
+	belowBidBtn:SetScript("OnClick", function()
+		SK.Settings:SetListBehavior(info.choice, "below")
+	end)
+	noneBtn:SetScript("OnClick", function()
+		SK.Settings:SetListBehavior(info.choice, "none")
+	end)
+	behaviorWidgets[info.choice] = {
+		last = lastPlaceBtn,
+		down = downBtn,
+		below = belowBidBtn,
+		none = noneBtn,
+	}
+end
+
+local behaviorNote = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+behaviorNote:SetPoint("TOPLEFT", 4, -104)
+behaviorNote:SetWidth(460)
+behaviorNote:SetJustifyH("LEFT")
+behaviorNote:SetJustifyV("TOP")
+behaviorNote:SetWordWrap(true)
+behaviorNote:SetHeight(48)
+behaviorNote:SetText("When that roll wins, move them on the list. Last Place goes to the bottom. -1 swaps with the next person. Below lowest bidder sits under the lowest other bidder. No Change leaves their position alone. A holder stays put.")
+
 local awayLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-awayLabel:SetPoint("TOPLEFT", 4, -476)
+awayLabel:SetPoint("TOPLEFT", 4, -492)
 awayLabel:SetText("End raid when out of group and out of instance for")
 
 local awayBox = CreateFrame("EditBox", nil, body, "InputBoxTemplate")
@@ -289,7 +298,7 @@ awayMinutesLabel:SetText("minutes")
 
 local mapCheck = CreateFrame("CheckButton", nil, body)
 mapCheck:SetSize(24, 24)
-mapCheck:SetPoint("TOPLEFT", 0, -540)
+mapCheck:SetPoint("TOPLEFT", 0, -554)
 mapCheck:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
 mapCheck:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
 mapCheck:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
@@ -301,12 +310,12 @@ mapLabel:SetText("Show minimap button")
 
 local resetBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
 resetBtn:SetSize(200, 22)
-resetBtn:SetPoint("TOPLEFT", 4, -572)
+resetBtn:SetPoint("TOPLEFT", 4, -584)
 resetBtn:SetText("Reset all settings")
 
 local clearListBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
 clearListBtn:SetSize(140, 22)
-clearListBtn:SetPoint("TOPLEFT", 4, -604)
+clearListBtn:SetPoint("TOPLEFT", 4, -612)
 clearListBtn:SetText("Clear list")
 
 local clearHistBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
@@ -315,22 +324,13 @@ clearHistBtn:SetPoint("LEFT", clearListBtn, "RIGHT", 8, 0)
 clearHistBtn:SetText("Clear history")
 
 local foot = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-foot:SetPoint("TOPLEFT", 4, -636)
+foot:SetPoint("TOPLEFT", 4, -640)
 foot:SetWidth(460)
 foot:SetJustifyH("LEFT")
 foot:SetJustifyV("TOP")
 foot:SetWordWrap(true)
 foot:SetHeight(48)
-foot:SetText("Bid drop, the timer, end raid, the disenchanter, auto add, boss loot announce, status defaults, and clear list stay with the officer. Opacity, the minimap button, window positions, and clear history stay on this character. Reset leaves the list and history.")
-
-local QUALITY = {
-	[0] = "Poor",
-	[1] = "Common",
-	[2] = "Uncommon",
-	[3] = "Rare",
-	[4] = "Epic",
-	[5] = "Legendary",
-}
+foot:SetText("List behavior, the timer, end raid, the disenchanter, auto add, boss loot announce, status defaults, and clear list stay with the officer. Opacity, the minimap button, window positions, and clear history stay on this character. Reset leaves the list and history.")
 
 local menu
 
@@ -978,8 +978,6 @@ function refresh()
 	holdOpacity = false
 	opacityValue:SetText(tostring(math.floor(((tonumber(settings.opacity) or 0.95) * 100) + 0.5)) .. "%")
 	local officer = SK.Session:IsOfficer()
-	paintChoice(lastBtn, settings.bidDrop ~= "below", officer)
-	paintChoice(belowBtn, settings.bidDrop == "below", officer)
 	if not awayBox:HasFocus() then
 		awayBox:SetText(tostring(settings.awayMinutes or 10))
 	end
@@ -1000,8 +998,6 @@ function refresh()
 	autoCheck:SetEnabled(officer)
 	bossCheck:SetChecked(settings.announceBoss and true or false)
 	bossCheck:SetEnabled(officer)
-	qualBtn:SetText((QUALITY[settings.autoQuality or 2] or "Uncommon") .. " and up")
-	qualBtn:SetEnabled(officer)
 	for n = 1, #STATUS_ROWS do
 		local info = STATUS_ROWS[n]
 		local widget = statusWidgets[info.status]
@@ -1016,6 +1012,15 @@ function refresh()
 		if not widget.box:HasFocus() then
 			widget.box:SetText(tostring(steps))
 		end
+	end
+	for n = 1, #BEHAVIOR_ROWS do
+		local info = BEHAVIOR_ROWS[n]
+		local widget = behaviorWidgets[info.choice]
+		local mode = SK.Settings:ListBehavior(info.choice)
+		paintChoice(widget.last, mode == "last", officer)
+		paintChoice(widget.down, mode == "down", officer)
+		paintChoice(widget.below, mode == "below", officer)
+		paintChoice(widget.none, mode == "none", officer)
 	end
 	resetBtn:SetEnabled(true)
 	local viewLocked = SK.Session:TeamIsLocked()
@@ -1160,12 +1165,6 @@ function refresh()
 	end
 end
 
-lastBtn:SetScript("OnClick", function()
-	SK.Settings:SetBidDrop("last")
-end)
-belowBtn:SetScript("OnClick", function()
-	SK.Settings:SetBidDrop("below")
-end)
 timerBox:SetScript("OnEnterPressed", function(self)
 	SK.Settings:SetTimer(self:GetText())
 	self:ClearFocus()
@@ -1206,15 +1205,6 @@ end)
 bossCheck:SetScript("OnClick", function(self)
 	SK.Settings:SetAnnounceBoss(self:GetChecked())
 end)
-qualBtn:SetScript("OnClick", function(self)
-	local labels = {}
-	for i = 0, 5 do
-		labels[i + 1] = QUALITY[i] .. " and up"
-	end
-	openMenu(self, labels, function(_, index)
-		SK.Settings:SetAutoQuality(index - 1)
-	end)
-end)
 resetBtn:SetScript("OnClick", function()
 	local err = SK.Settings:Reset()
 	if err then
@@ -1223,40 +1213,89 @@ resetBtn:SetScript("OnClick", function()
 	refresh()
 end)
 
-StaticPopupDialogs["SKF_CLEAR_LIST"] = {
-	text = "Clear the selected list? People who are only on this list are removed. Other lists on the team stay.",
-	button1 = "Clear",
-	button2 = "Cancel",
-	OnAccept = function()
+local confirm = CreateFrame("Frame", "SKFConfirm", UIParent, "BackdropTemplate")
+confirm:SetSize(460, 148)
+confirm:SetFrameStrata("TOOLTIP")
+if confirm.SetFrameLevel then
+	confirm:SetFrameLevel(1000)
+end
+if confirm.SetToplevel then
+	confirm:SetToplevel(true)
+end
+confirm:SetClampedToScreen(true)
+confirm:EnableMouse(true)
+confirm:SetBackdrop(DIALOG)
+confirm:Hide()
+confirm:SetPoint("CENTER")
+confirm.text = confirm:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+confirm.text:SetPoint("TOPLEFT", 20, -20)
+confirm.text:SetPoint("TOPRIGHT", -20, -20)
+confirm.text:SetJustifyH("CENTER")
+confirm.text:SetJustifyV("TOP")
+confirm.text:SetWordWrap(true)
+confirm.text:SetHeight(72)
+confirm.accept = CreateFrame("Button", nil, confirm, "UIPanelButtonTemplate")
+confirm.accept:SetSize(100, 22)
+confirm.accept:SetPoint("BOTTOMLEFT", 80, 18)
+confirm.accept:SetText("Clear")
+confirm.cancel = CreateFrame("Button", nil, confirm, "UIPanelButtonTemplate")
+confirm.cancel:SetSize(100, 22)
+confirm.cancel:SetPoint("BOTTOMRIGHT", -80, 18)
+confirm.cancel:SetText("Cancel")
+
+local function hideConfirm()
+	confirm:Hide()
+	confirm.onAccept = nil
+end
+
+local function raiseConfirm()
+	confirm:SetFrameStrata("TOOLTIP")
+	if confirm.SetFrameLevel then
+		confirm:SetFrameLevel(1000)
+	end
+	confirm:Raise()
+end
+
+local function showConfirm(text, onAccept)
+	confirm.text:SetText(text)
+	confirm.onAccept = onAccept
+	confirm:Show()
+	raiseConfirm()
+end
+
+confirm:SetScript("OnShow", raiseConfirm)
+confirm.cancel:SetScript("OnClick", hideConfirm)
+confirm.accept:SetScript("OnClick", function()
+	local fn = confirm.onAccept
+	hideConfirm()
+	if fn then
+		fn()
+	end
+end)
+if UISpecialFrames then
+	local listed = false
+	for i = 1, #UISpecialFrames do
+		if UISpecialFrames[i] == "SKFConfirm" then
+			listed = true
+		end
+	end
+	if not listed then
+		table.insert(UISpecialFrames, "SKFConfirm")
+	end
+end
+
+clearListBtn:SetScript("OnClick", function()
+	showConfirm("Clear the selected list? People who are only on this list are removed. Other lists on the team stay.", function()
 		local err = SK.List:Clear()
 		if err then
 			SK.Print(err)
 		end
-	end,
-	timeout = 0,
-	whileDead = true,
-	hideOnEscape = true,
-	preferredIndex = 3,
-}
-
-StaticPopupDialogs["SKF_CLEAR_HISTORY"] = {
-	text = "Are you sure you want to clear history on this character?",
-	button1 = "Clear",
-	button2 = "Cancel",
-	OnAccept = function()
-		SK.History:Clear()
-	end,
-	timeout = 0,
-	whileDead = true,
-	hideOnEscape = true,
-	preferredIndex = 3,
-}
-
-clearListBtn:SetScript("OnClick", function()
-	StaticPopup_Show("SKF_CLEAR_LIST")
+	end)
 end)
 clearHistBtn:SetScript("OnClick", function()
-	StaticPopup_Show("SKF_CLEAR_HISTORY")
+	showConfirm("Are you sure you want to clear history on this character?", function()
+		SK.History:Clear()
+	end)
 end)
 
 SK.Events:On("SK_READY", refresh)
@@ -1282,6 +1321,5 @@ frame:SetScript("OnHide", function()
 	hideContext()
 	hideAsk()
 	hideNewList()
-	StaticPopup_Hide("SKF_CLEAR_LIST")
-	StaticPopup_Hide("SKF_CLEAR_HISTORY")
+	hideConfirm()
 end)

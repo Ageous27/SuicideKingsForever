@@ -27,19 +27,28 @@ notice:SetHeight(28)
 notice:SetWordWrap(true)
 
 local function columnHead(text, x, width, justify, lines)
-	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	label:SetPoint("TOPLEFT", x, -48)
-	label:SetWidth(width)
+	local hit = nil
+	local parent = panel
+	if lines then
+		hit = CreateFrame("Frame", nil, panel)
+		hit:SetPoint("TOPLEFT", x, -46)
+		hit:SetSize(width, 18)
+		hit:EnableMouse(true)
+		parent = hit
+	end
+	local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	if hit then
+		label:SetAllPoints()
+	else
+		label:SetPoint("TOPLEFT", x, -48)
+		label:SetWidth(width)
+	end
 	label:SetJustifyH(justify)
 	label:SetText(text)
-	if not lines then
-		return
+	if not hit then
+		return label
 	end
 	label:SetTextColor(1, 0.82, 0)
-	local hit = CreateFrame("Frame", nil, panel)
-	hit:SetPoint("TOPLEFT", x, -46)
-	hit:SetSize(width, 18)
-	hit:EnableMouse(true)
 	hit:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(text, 1, 0.82, 0)
@@ -52,28 +61,131 @@ local function columnHead(text, x, width, justify, lines)
 	hit:SetScript("OnLeave", function()
 		GameTooltip:Hide()
 	end)
+	return hit
 end
 
 columnHead("Name", NAME_X, NAME_W, "LEFT")
-columnHead("Current Pos", CUR_X, CUR_W, "RIGHT")
-columnHead("New Pos", NEW_X, NEW_W, "RIGHT")
-columnHead("Status", STATUS_X, STATUS_W, "CENTER", {
+local currentHead = columnHead("Current Pos", CUR_X, CUR_W, "RIGHT")
+local newHead = columnHead("New Pos", NEW_X, NEW_W, "RIGHT")
+currentHead:Hide()
+newHead:Hide()
+local statusHead = columnHead("Status", STATUS_X, STATUS_W, "CENTER", {
 	"Present: in the raid. Shift starts at Raise. Rolls are Bid, MS, and OS.",
 	"Bench, Absent, and No-call/no-show: they cannot roll. Hold, Raise, or a demote comes from Settings.",
 	"Pug/fill: guest for this raid, bottom of every list. Rolls are MS and OS. Shift is Hold.",
 	"Blank: lock sets Present if they are in the raid, and Absent if they are missing.",
 })
-columnHead("Shift", SHIFT_X, SHIFT_W, "CENTER", {
+local shiftHead = columnHead("Shift", SHIFT_X, SHIFT_W, "CENTER", {
 	"Raise: a winner can pass this person.",
 	"Hold: a winner does not pass this person. Their position number stays.",
 	"Setting a status puts this back to that status default.",
 })
-columnHead("Rolls", ROLLS_X, ROLLS_W, "CENTER", {
+local rollsHead = columnHead("Rolls", ROLLS_X, ROLLS_W, "CENTER", {
 	"Bid, MS, OS: bid or roll. A bid beats every roll. MS beats OS.",
 	"MS, OS: main spec or off spec. No bid.",
 	"Cannot Roll: no bid and no roll.",
 	"Setting a status puts this back to that status default.",
 })
+
+local listHeads = {}
+local viewListId = nil
+local editable = true
+
+local function layoutColumns(lists)
+	local count = #lists
+	if count < 1 then
+		count = 1
+	end
+	local colW = 64
+	local chrome = NAME_W + STATUS_W + SHIFT_W + ROLLS_W + 48
+	local need = chrome + count * colW
+	if need > 1100 then
+		colW = math.max(36, math.floor((1100 - chrome) / count))
+		need = chrome + count * colW
+	end
+	if frame.SetWidth then
+		frame:SetWidth(math.max(740, need))
+	end
+	local x = NAME_W + 8
+	for i = 1, #lists do
+		local head = listHeads[i]
+		if not head then
+			head = CreateFrame("Button", nil, panel)
+			head:SetHeight(18)
+			head.text = head:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+			head.text:SetAllPoints()
+			head.text:SetJustifyH("CENTER")
+			head.text:SetWordWrap(false)
+			head.bg = head:CreateTexture(nil, "BACKGROUND")
+			head.bg:SetAllPoints()
+			head.bg:Hide()
+			listHeads[i] = head
+		end
+		local entry = lists[i]
+		local picked = viewListId == entry.id
+		local dim = viewListId and not picked
+		head:ClearAllPoints()
+		head:SetPoint("TOPLEFT", x, -46)
+		head:SetSize(colW - 2, 18)
+		head.text:SetText(entry.name)
+		if picked then
+			head.text:SetTextColor(1, 0.82, 0)
+			head.bg:SetColorTexture(1, 0.82, 0, 0.28)
+			head.bg:Show()
+		elseif dim then
+			head.text:SetTextColor(0.45, 0.45, 0.45)
+			head.bg:Hide()
+		else
+			head.text:SetTextColor(0.95, 0.95, 0.95)
+			head.bg:Hide()
+		end
+		head:SetScript("OnEnter", function(self)
+			if not GameTooltip then
+				return
+			end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(entry.name, 1, 0.82, 0)
+			GameTooltip:AddLine("Show this list. Position buttons move only this list.", 1, 1, 1, true)
+			GameTooltip:Show()
+			if SK.UI.LiftTooltip then
+				SK.UI.LiftTooltip()
+			end
+		end)
+		head:SetScript("OnLeave", function()
+			if GameTooltip then
+				GameTooltip:Hide()
+			end
+		end)
+		head:SetScript("OnClick", function()
+			if SK.UI.viewListId == entry.id then
+				SK.UI.viewListId = nil
+			else
+				SK.UI.viewListId = entry.id
+			end
+			if SK.UI.RefreshList then
+				SK.UI.RefreshList()
+			end
+		end)
+		head:Show()
+		x = x + colW
+	end
+	for i = #lists + 1, #listHeads do
+		listHeads[i]:Hide()
+	end
+	statusHead:ClearAllPoints()
+	statusHead:SetPoint("TOPLEFT", x, -48)
+	shiftHead:ClearAllPoints()
+	shiftHead:SetPoint("TOPLEFT", x + STATUS_W + 6, -48)
+	rollsHead:ClearAllPoints()
+	rollsHead:SetPoint("TOPLEFT", x + STATUS_W + SHIFT_W + 12, -48)
+	return {
+		colW = colW,
+		listX = NAME_W + 8,
+		statusX = x,
+		shiftX = x + STATUS_W + 6,
+		rollsX = x + STATUS_W + SHIFT_W + 12,
+	}
+end
 
 local scroll = CreateFrame("ScrollFrame", nil, panel)
 scroll:SetPoint("TOPLEFT", 0, -66)
@@ -257,7 +369,9 @@ local function rowButton(index)
 			return
 		end
 		if mouseButton == "RightButton" then
-			showRemoveMenu(row.person.name)
+			if editable then
+				showRemoveMenu(row.person.name)
+			end
 			return
 		end
 		selected = row.person.name
@@ -271,16 +385,19 @@ local function rowButton(index)
 	button.current:SetPoint("LEFT", CUR_X, 0)
 	button.current:SetWidth(CUR_W)
 	button.current:SetJustifyH("RIGHT")
+	button.current:Hide()
 	button.newpos = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	button.newpos:SetPoint("LEFT", NEW_X, 0)
 	button.newpos:SetWidth(NEW_W)
 	button.newpos:SetJustifyH("RIGHT")
+	button.newpos:Hide()
+	button.cells = {}
 	button.status = CreateFrame("Button", nil, button, "UIPanelButtonTemplate")
 	button.status:SetSize(STATUS_W, 20)
 	button.status:SetPoint("LEFT", STATUS_X, 0)
 	button.status:SetScript("OnClick", function(self)
 		local row = self:GetParent()
-		if row.pugRow then
+		if not editable or row.pugRow then
 			return
 		end
 		openMenu(self, row, "status")
@@ -290,7 +407,7 @@ local function rowButton(index)
 	button.shift:SetPoint("LEFT", SHIFT_X, 0)
 	button.shift:SetScript("OnClick", function(self)
 		local row = self:GetParent()
-		if row.pugRow or not row.person then
+		if not editable or row.pugRow or not row.person then
 			return
 		end
 		openMenu(self, row, "shift")
@@ -300,7 +417,7 @@ local function rowButton(index)
 	button.rolls:SetPoint("LEFT", ROLLS_X, 0)
 	button.rolls:SetScript("OnClick", function(self)
 		local row = self:GetParent()
-		if not row.person then
+		if not editable or not row.person then
 			return
 		end
 		openMenu(self, row, "rolls")
@@ -530,13 +647,69 @@ local lockBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 lockBtn:SetSize(140, 22)
 lockBtn:SetPoint("BOTTOMLEFT", 0, 0)
 lockBtn:SetText("Lock raid")
+local endRaidBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+endRaidBtn:SetSize(90, 22)
+endRaidBtn:SetPoint("LEFT", lockBtn, "RIGHT", 8, 0)
+endRaidBtn:SetText("End raid")
+endRaidBtn:Hide()
 
 paint = function()
 	if not panel:IsShown() then
 		return
 	end
 	hideMenu()
-	local base = SK.List:EnsurePosBase()
+	viewListId = SK.UI.viewListId
+	local lists = SK.Teams and SK.Teams:Lists() or {}
+	local known = false
+	for i = 1, #lists do
+		if lists[i].id == viewListId then
+			known = true
+		end
+	end
+	if not known then
+		viewListId = nil
+		SK.UI.viewListId = nil
+	end
+	local layout = layoutColumns(lists)
+	local team = SK.Teams and SK.Teams:Team()
+	local function paintCells(button, key)
+		button:SetWidth(layout.rollsX + ROLLS_W + 8)
+		for i = 1, #lists do
+			local text = button.cells[i]
+			if not text then
+				text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				text:SetJustifyH("CENTER")
+				button.cells[i] = text
+			end
+			local entry = lists[i]
+			local shown = "—"
+			local stored = team and team.lists[entry.id]
+			if key and stored and stored.members[key] and stored.pos[key] then
+				shown = tostring(stored.pos[key])
+			end
+			text:ClearAllPoints()
+			text:SetPoint("LEFT", layout.listX + (i - 1) * layout.colW, 0)
+			text:SetWidth(layout.colW - 2)
+			text:SetText(shown)
+			if viewListId == entry.id then
+				text:SetTextColor(1, 0.82, 0)
+			elseif viewListId then
+				text:SetTextColor(0.45, 0.45, 0.45)
+			else
+				text:SetTextColor(1, 1, 1)
+			end
+			text:Show()
+		end
+		for i = #lists + 1, #button.cells do
+			button.cells[i]:Hide()
+		end
+		button.status:ClearAllPoints()
+		button.status:SetPoint("LEFT", layout.statusX, 0)
+		button.shift:ClearAllPoints()
+		button.shift:SetPoint("LEFT", layout.shiftX, 0)
+		button.rolls:ClearAllPoints()
+		button.rolls:SetPoint("LEFT", layout.rollsX, 0)
+	end
 	local grouped = IsInGroup and IsInGroup()
 	local raid = SK.Roster and SK.Roster:Members() or {}
 	local list = SK.Saved:List()
@@ -572,17 +745,7 @@ paint = function()
 		else
 			button.name:SetTextColor(1, 1, 1)
 		end
-		local had = base[key]
-		local currentText = (had and had > 0) and tostring(had) or "—"
-		local newText = row.position and tostring(row.position) or "—"
-		button.current:SetText(currentText)
-		button.newpos:SetText(newText)
-		button.current:SetTextColor(0.75, 0.75, 0.75)
-		if not row.pug and currentText ~= newText then
-			button.newpos:SetTextColor(1, 0.82, 0)
-		else
-			button.newpos:SetTextColor(1, 1, 1)
-		end
+		paintCells(button, row.pug and nil or key)
 		button.status:Show()
 		button.shift:Show()
 		button.rolls:Show()
@@ -600,9 +763,9 @@ paint = function()
 			end
 		end
 		button.rolls:SetText(row.rolls or (row.pug and "MS, OS" or "Bid, MS, OS"))
-		button.status:SetEnabled(not row.pug)
-		button.shift:SetEnabled(not row.pug)
-		button.rolls:SetEnabled(true)
+		button.status:SetEnabled(editable and not row.pug)
+		button.shift:SetEnabled(editable and not row.pug)
+		button.rolls:SetEnabled(editable and true or false)
 		button:Show()
 		line = line + 1
 	end
@@ -635,13 +798,10 @@ paint = function()
 		else
 			button.name:SetTextColor(1, 1, 1)
 		end
-		button.current:SetText("—")
-		button.newpos:SetText("—")
-		button.current:SetTextColor(0.75, 0.75, 0.75)
-		button.newpos:SetTextColor(1, 1, 1)
+		paintCells(button, nil)
 		button.status:Show()
 		button.status:SetText("--")
-		button.status:SetEnabled(true)
+		button.status:SetEnabled(editable and true or false)
 		button.shift:Hide()
 		button.rolls:Hide()
 		button:Show()
@@ -650,10 +810,44 @@ paint = function()
 	hideFrom(line)
 	content:SetHeight(math.max(ROW_H, (line - 1) * ROW_H))
 	local picked = selected and SK.List:Find(selected)
-	upBtn:SetEnabled(picked and not picked.pug)
-	downBtn:SetEnabled(picked and not picked.pug)
-	bottomBtn:SetEnabled(picked and not picked.pug)
-	summary:SetText("Highlighted rows need a status. Lock still fills a blank in-raid name as Present and a blank missing name as Absent.")
+	local canMove = editable and picked and not picked.pug
+	upBtn:SetShown(editable)
+	downBtn:SetShown(editable)
+	bottomBtn:SetShown(editable)
+	insertBtn:SetShown(editable)
+	addBtn:SetShown(editable)
+	upBtn:SetEnabled(canMove and true or false)
+	downBtn:SetEnabled(canMove and true or false)
+	bottomBtn:SetEnabled(canMove and true or false)
+	local officer = SK.Session:IsOfficer()
+	local locked = SK.Session:TeamIsLocked()
+	lockBtn:SetShown(officer)
+	lockBtn:SetText(locked and "Unlock raid" or "Lock raid")
+	endRaidBtn:SetShown(officer and locked)
+	if officer and locked then
+		local pugs = 0
+		for i = 1, #list do
+			if list[i].pug then
+				pugs = pugs + 1
+			end
+		end
+		endRaidBtn:SetEnabled(pugs > 0)
+	end
+	if not editable then
+		hideForm()
+		scroll:ClearAllPoints()
+		scroll:SetPoint("TOPLEFT", 0, -66)
+		scroll:SetPoint("BOTTOMRIGHT", -8, officer and 28 or 4)
+	else
+		placeScroll(insertOpen or addOpen)
+	end
+	if editable then
+		summary:SetText("Highlighted rows need a status. Lock still fills a blank in-raid name as Present and a blank missing name as Absent.")
+	elseif officer then
+		summary:SetText("The raid is locked. You can view each list. The team stays on this raid.")
+	else
+		summary:SetText("You can view teams and lists. Positions stay with the officer.")
+	end
 	if message ~= "" then
 		notice:SetText(message)
 	elseif seedingList then
@@ -676,7 +870,7 @@ upBtn:SetScript("OnClick", function()
 	if not selected then
 		return
 	end
-	message = SK.List:Move(selected, -1) or ""
+	message = SK.Teams:Nudge(selected, -1, SK.UI.viewListId) or ""
 	if SK.UI.RefreshList then
 		SK.UI.RefreshList()
 	end
@@ -685,7 +879,7 @@ downBtn:SetScript("OnClick", function()
 	if not selected then
 		return
 	end
-	message = SK.List:Move(selected, 1) or ""
+	message = SK.Teams:Nudge(selected, 1, SK.UI.viewListId) or ""
 	if SK.UI.RefreshList then
 		SK.UI.RefreshList()
 	end
@@ -694,7 +888,7 @@ bottomBtn:SetScript("OnClick", function()
 	if not selected then
 		return
 	end
-	message = SK.List:MoveBottom(selected) or ""
+	message = SK.Teams:SendBottom(selected, SK.UI.viewListId) or ""
 	if SK.UI.RefreshList then
 		SK.UI.RefreshList()
 	end
@@ -727,7 +921,21 @@ commit:SetScript("OnClick", function()
 	end
 end)
 lockBtn:SetScript("OnClick", function()
-	local text = SK.Session:LockRaid() or "Raid locked."
+	local text
+	if SK.Session:TeamIsLocked() then
+		text = SK.Session:UnlockRaid() or "Raid unlocked."
+	else
+		text = SK.Session:LockRaid() or "Raid locked."
+	end
+	if SK.UI.Note then
+		SK.UI.Note(text)
+	end
+	if SK.UI.RefreshList then
+		SK.UI.RefreshList()
+	end
+end)
+endRaidBtn:SetScript("OnClick", function()
+	local text = SK.List:EndRaid() or ""
 	if SK.UI.Note then
 		SK.UI.Note(text)
 	end
@@ -736,8 +944,10 @@ lockBtn:SetScript("OnClick", function()
 	end
 end)
 
-function SK.UI.ShowReconcile(note)
+function SK.UI.ShowReconcile(note, viewId, canEdit)
 	panel:Show()
+	viewListId = viewId
+	editable = canEdit and true or false
 	if type(note) == "string" and note ~= "" then
 		message = note
 	end

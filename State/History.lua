@@ -35,6 +35,42 @@ function SK.History:Events()
 	return SK.Saved:History().events
 end
 
+function SK.History:LootAwards(raidId)
+	local events = self:Events()
+	local rows = {}
+	if raidId == false or raidId == "" then
+		return rows
+	end
+	local filter = raidId ~= nil
+	for i = #events, 1, -1 do
+		local event = events[i]
+		if event.type == "loot" and (not filter or event.raidId == raidId) then
+			local item = event.item
+			if type(item) ~= "string" or item == "" then
+				item = event.detail or ""
+			end
+			local link = event.item
+			if type(link) ~= "string" or link == "" then
+				link = nil
+			end
+			local itemID = tonumber(event.itemID)
+			if not itemID and type(link) == "string" then
+				itemID = tonumber(string.match(link, "item:(%d+)"))
+			end
+			table.insert(rows, {
+				item = item,
+				link = link,
+				name = event.detail,
+				itemID = itemID,
+				winner = event.name or "",
+				how = self:Outcome(event),
+				action = event.action or "",
+			})
+		end
+	end
+	return rows
+end
+
 function SK.History:Outcome(event)
 	local action = event.action or ""
 	if action == "Bid" then

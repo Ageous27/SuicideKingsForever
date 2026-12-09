@@ -11,32 +11,97 @@ local function sayChannel()
 	return nil
 end
 
+local chatQueue = {}
+
+local function combatLocked()
+	return InCombatLockdown and InCombatLockdown()
+end
+
+local function deliverChat(row)
+	if not SendChatMessage then
+		return false
+	end
+	return pcall(SendChatMessage, row.text, row.channel, row.language, row.target)
+end
+
+function SK.Chat:Flush()
+	if combatLocked() or #chatQueue == 0 then
+		return
+	end
+	local pending = chatQueue
+	chatQueue = {}
+	for i = 1, #pending do
+		local row = pending[i]
+		if not deliverChat(row) then
+			if combatLocked() then
+				table.insert(chatQueue, row)
+			elseif SK.Print then
+				SK.Print(row.text)
+			end
+		end
+	end
+end
+
+local function sendChat(text, channel, language, target)
+	if not text or text == "" then
+		return
+	end
+	if #text > 250 then
+		text = string.sub(text, 1, 250)
+	end
+	if not channel or not SendChatMessage then
+		if SK.Print then
+			SK.Print(text)
+		end
+		return
+	end
+	local row = { text = text, channel = channel, language = language, target = target }
+	if combatLocked() then
+		table.insert(chatQueue, row)
+		return
+	end
+	if not deliverChat(row) then
+		if combatLocked() then
+			table.insert(chatQueue, row)
+		elseif SK.Print then
+			SK.Print(text)
+		end
+	end
+end
+
 function SK.Chat:SayRaid(text)
 	if not text or text == "" then
 		return
 	end
-	if not IsInRaid or not IsInRaid() or not SendChatMessage then
+	if not IsInRaid or not IsInRaid() then
 		return
 	end
-	if #text > 250 then
-		text = string.sub(text, 1, 250)
-	end
-	SendChatMessage(text, "RAID")
+	sendChat(text, "RAID")
 end
 
-function SK.Chat:Say(text)
+function SK.Chat:SayWarning(text)
 	if not text or text == "" then
 		return
 	end
-	if #text > 250 then
-		text = string.sub(text, 1, 250)
-	end
-	local channel = sayChannel()
-	if not channel or not SendChatMessage then
-		SK.Print(text)
+	if not IsInRaid or not IsInRaid() then
+		self:Say(text)
 		return
 	end
-	SendChatMessage(text, channel)
+	if combatLocked() or not SendChatMessage then
+		sendChat(text, "RAID_WARNING")
+		return
+	end
+	local shown = text
+	if #shown > 250 then
+		shown = string.sub(shown, 1, 250)
+	end
+	if not deliverChat({ text = shown, channel = "RAID_WARNING" }) then
+		sendChat(text, "RAID")
+	end
+end
+
+function SK.Chat:Say(text)
+	sendChat(text, sayChannel())
 end
 
 function SK.Chat:Whisper(name, text)
@@ -44,11 +109,13 @@ function SK.Chat:Whisper(name, text)
 	if name == "" or not text or text == "" then
 		return
 	end
-	if not sayChannel() or not SendChatMessage then
-		SK.Print("To " .. name .. ": " .. text)
+	if not sayChannel() then
+		if SK.Print then
+			SK.Print("To " .. name .. ": " .. text)
+		end
 		return
 	end
-	SendChatMessage(text, "WHISPER", nil, name)
+	sendChat(text, "WHISPER", nil, name)
 end
 
 local function bidMessage(text)
@@ -76,10 +143,18 @@ local function onTalk(text, sender)
 	if type(text) ~= "string" or sender == "" then
 		return
 	end
-	local where = string.match(text, "Bids position%s+(%S+)") or string.match(text, "bids position%s+(%S+)")
-	if where then
-		SK.Session:Respond(sender, "Bid", nil, "chat")
-		return
+	local who, where = string.match(text, "^(.-)%s+[Bb]ids position%s+(%S+)")
+	if not where then
+		where = string.match(text, "^[Bb]ids position%s+(%S+)")
+		who = sender
+	end
+	if who and where then
+		who = SK.Trim(who)
+		where = string.gsub(where, "[%.%!%?]+$", "")
+		if who ~= "" and where ~= "" then
+			SK.Session:Respond(who, "Bid", nil, "chat", where)
+			return
+		end
 	end
 	if bidMessage(text) then
 		SK.Session:Respond(sender, "Bid", nil, "chat")
@@ -87,6 +162,8 @@ local function onTalk(text, sender)
 end
 
 local pendingRoll = nil
+local ignoredOwn = nil
+local rollSerial = 0
 local rollWatch = CreateFrame("Frame")
 rollWatch:Hide()
 
@@ -171,14 +248,27 @@ local function recordRoll(name, roll, low, high)
 	if mine then
 		name = UnitName("player")
 	end
+	if mine and ignoredOwn and high == ignoredOwn.high and time() - (ignoredOwn.at or 0) <= 5 then
+		local sameHigh = pendingRoll and pendingRoll.high == high and pendingRoll.token ~= ignoredOwn.token
+		if not sameHigh then
+			ignoredOwn = nil
+			return
+		end
+	end
+	if mine and pendingRoll and pendingRoll.token ~= rollSerial then
+		pendingRoll = nil
+		rollWatch:Hide()
+		return
+	end
 	if mine and pendingRoll and high == pendingRoll.high and time() - (pendingRoll.at or 0) <= 5 then
 		local choice = pendingRoll.choice
+		local replaces = pendingRoll.replaces
 		pendingRoll = nil
 		rollWatch:Hide()
 		if SK.Session:IsOfficer() then
-			SK.Session:Respond(name, choice, roll, "roll")
+			SK.Session:Respond(name, choice, roll, replaces and "change" or "roll")
 		elseif SK.Sync and SK.Sync.SendResponse then
-			SK.Sync:SendResponse(choice, roll)
+			SK.Sync:SendResponse(choice, roll, nil, replaces)
 		end
 		if SK.Events then
 			SK.Events:Fire("SK_OWN_ROLL", choice, roll)
@@ -205,7 +295,16 @@ local function recordRoll(name, roll, low, high)
 	SK.Session:Respond(name, choice, roll, "roll")
 end
 
-function SK.Chat:RollFor(choice)
+function SK.Chat:CancelPendingRoll()
+	if pendingRoll then
+		ignoredOwn = { high = pendingRoll.high, at = pendingRoll.at, token = pendingRoll.token }
+	end
+	pendingRoll = nil
+	rollSerial = rollSerial + 1
+	rollWatch:Hide()
+end
+
+function SK.Chat:RollFor(choice, replaces)
 	local high = 100
 	if choice == "OS" then
 		high = 99
@@ -215,7 +314,11 @@ function SK.Chat:RollFor(choice)
 	if chat and chat.GetNumMessages then
 		seen = chat:GetNumMessages() or 0
 	end
-	pendingRoll = { choice = choice, high = high, at = time(), seen = seen }
+	if pendingRoll then
+		ignoredOwn = { high = pendingRoll.high, at = pendingRoll.at, token = pendingRoll.token }
+	end
+	rollSerial = rollSerial + 1
+	pendingRoll = { choice = choice, high = high, at = time(), seen = seen, replaces = replaces and true or false, token = rollSerial }
 	rollWatch.tries = 0
 	rollWatch:Show()
 	if RandomRoll then
@@ -269,10 +372,18 @@ rollWatch:SetScript("OnUpdate", function(self)
 	end
 end)
 
-SK.Events:On("SK_ANNOUNCE", function(text)
-	if SK.Session:IsOfficer() then
-		SK.Chat:Say(text)
+SK.Events:On("SK_ANNOUNCE", function(text, warning)
+	if not SK.Session:IsOfficer() then
+		return
 	end
+	if warning then
+		SK.Chat:SayWarning(text)
+		return
+	end
+	SK.Chat:Say(text)
+end)
+SK.Events:Register("PLAYER_REGEN_ENABLED", function()
+	SK.Chat:Flush()
 end)
 
 local function skQuery(text)

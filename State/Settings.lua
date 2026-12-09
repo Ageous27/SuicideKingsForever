@@ -13,12 +13,82 @@ function SK.Settings:BidDropLabel()
 	return "last place"
 end
 
-function SK.Settings:SetBidDrop(mode)
+local LIST_FIELD = {
+	Bid = "listBid",
+	MS = "listMS",
+	OS = "listOS",
+}
+
+local LIST_DEFAULT = {
+	Bid = "last",
+	MS = "none",
+	OS = "none",
+}
+
+local function listMode(choice, mode)
+	if mode == "last" or mode == "down" or mode == "below" or mode == "none" then
+		return mode
+	end
+	return LIST_DEFAULT[choice] or "last"
+end
+
+function SK.Settings:ListBehavior(choice)
+	local field = LIST_FIELD[choice]
+	if not field then
+		return nil
+	end
+	return listMode(choice, self:Get()[field])
+end
+
+function SK.Settings:SetListBehavior(choice, mode)
 	if not SK.Session:IsOfficer() then
 		return
 	end
-	self:Get().bidDrop = mode == "below" and "below" or "last"
+	local field = LIST_FIELD[choice]
+	if not field then
+		return
+	end
+	mode = listMode(choice, mode)
+	local settings = self:Get()
+	settings[field] = mode
+	if choice == "Bid" then
+		settings.bidDrop = mode == "below" and "below" or "last"
+	end
 	SK.Events:Fire("SK_SETTINGS")
+end
+
+function SK.Settings:PackListBehavior()
+	local function one(choice)
+		local mode = self:ListBehavior(choice)
+		if mode == "down" then
+			return "d"
+		end
+		if mode == "below" then
+			return "b"
+		end
+		if mode == "none" then
+			return "n"
+		end
+		return "l"
+	end
+	return one("Bid") .. one("MS") .. one("OS")
+end
+
+function SK.Settings:ApplyListBehavior(text)
+	if type(text) ~= "string" or not string.match(text, "^[ldbn][ldbn][ldbn]$") then
+		return
+	end
+	local map = { l = "last", d = "down", b = "below", n = "none" }
+	local choices = { "Bid", "MS", "OS" }
+	local settings = self:Get()
+	for i = 1, 3 do
+		settings[LIST_FIELD[choices[i]]] = map[string.sub(text, i, i)]
+	end
+	settings.bidDrop = settings.listBid == "below" and "below" or "last"
+end
+
+function SK.Settings:SetBidDrop(mode)
+	self:SetListBehavior("Bid", mode == "below" and "below" or "last")
 end
 
 function SK.Settings:SetTimer(seconds)
@@ -237,6 +307,9 @@ function SK.Settings:Reset()
 	local settings = self:Get()
 	if SK.Session:IsOfficer() then
 		settings.bidDrop = "last"
+		settings.listBid = "last"
+		settings.listMS = "none"
+		settings.listOS = "none"
 		settings.timer = 15
 		settings.countdown = 5
 		settings.disenchanter = ""
@@ -263,12 +336,17 @@ function SK.Settings:Reset()
 	return nil
 end
 
-function SK.Settings:ApplyRemote(drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss)
+function SK.Settings:ApplyRemote(drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss, listBehavior)
 	if SK.Session:IsOfficer() then
 		return
 	end
 	local settings = self:Get()
 	settings.bidDrop = drop == "below" and "below" or "last"
+	if listBehavior ~= nil and listBehavior ~= "" then
+		self:ApplyListBehavior(listBehavior)
+	else
+		settings.listBid = settings.bidDrop
+	end
 	settings.timer = tonumber(timer) or settings.timer
 	settings.countdown = tonumber(countdown) or settings.countdown
 	if disenchanter ~= nil then

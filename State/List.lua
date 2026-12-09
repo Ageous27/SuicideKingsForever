@@ -183,11 +183,14 @@ function SK.List:SetDraft(name, patch)
 	return nil
 end
 
-function SK.List:WriteCore(rows, action, detail)
+function SK.List:WriteCore(rows, action, detail, keepPugs)
 	if not SK.Session:IsOfficer() then
 		return "Officer only"
 	end
-	local pugs = self:Pugs()
+	local pugs = {}
+	if keepPugs ~= false then
+		pugs = self:Pugs()
+	end
 	local list = SK.Saved:List()
 	clear(list)
 	for i = 1, #rows do
@@ -203,6 +206,64 @@ end
 
 function SK.List:ReplaceCore(rows)
 	return self:WriteCore(rows, "import", "replace")
+end
+
+function SK.List:ReplaceRoster(rows)
+	return self:WriteCore(rows, "import", "roster", false)
+end
+
+function SK.List:TakeGroup()
+	if not SK.Session:IsOfficer() then
+		return "Officer only"
+	end
+	if SK.Session:TeamIsLocked() then
+		return "The raid is locked."
+	end
+	if SK.Session:Live() then
+		return "An item is live."
+	end
+	if not IsInGroup or not IsInGroup() then
+		return "Join a group or raid first."
+	end
+	local members = SK.Roster and SK.Roster.Members and SK.Roster:Members() or {}
+	local rows = {}
+	local seen = {}
+	for _, info in pairs(members) do
+		local name = info and info.name or ""
+		local key = string.lower(name)
+		if name ~= "" and not seen[key] then
+			seen[key] = true
+			local className = SK.ClassName(info.class) or ""
+			table.insert(rows, {
+				name = name,
+				class = className,
+				position = nil,
+				pug = false,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.name < b.name
+	end)
+	if #rows == 0 then
+		return "No one is in the group."
+	end
+	if SK.Teams then
+		local lists = SK.Teams:Lists()
+		local first = lists[1]
+		for i = 1, #lists do
+			if lists[i].fixed then
+				first = lists[i]
+			end
+		end
+		if first then
+			local err = SK.Teams:SelectList(first.id)
+			if err then
+				return err
+			end
+		end
+	end
+	return self:ReplaceCore(rows)
 end
 
 function SK.List:ExportDiscord()
@@ -669,7 +730,7 @@ function SK.List:AwardMove(winner, method, bidders, drop, seedingWin)
 	if seedingWin and not row.pug and not row.position then
 		row.position = 100000
 		self:Repack()
-	elseif method == "Bid" and row.position and not row.pug then
+	elseif drop ~= "none" and (method == "Bid" or method == "MS" or method == "OS") and row.position and not row.pug then
 		local placed = {}
 		local list = SK.Saved:List()
 		for i = 1, #list do

@@ -16,8 +16,68 @@ local function className(displayName, classFile)
 	return ""
 end
 
+local function fromUnit(unit)
+	local readName = UnitNameUnmodified or UnitName
+	if type(readName) ~= "function" or type(unit) ~= "string" then
+		return ""
+	end
+	local ok, first, second = pcall(readName, unit)
+	if not ok then
+		return ""
+	end
+	return SK.PersonName(first, second)
+end
+
+local function sameFirst(a, b)
+	if a == "" or b == "" then
+		return false
+	end
+	return string.lower(SK.FirstName(a)) == string.lower(SK.FirstName(b))
+end
+
+local function preferFull(primary, extra)
+	if primary == "" then
+		return extra
+	end
+	if extra == "" or not sameFirst(primary, extra) then
+		return primary
+	end
+	if SK.HasSurname(extra) and not SK.HasSurname(primary) then
+		return extra
+	end
+	return primary
+end
+
+local function guildFull(name)
+	if name == "" or SK.HasSurname(name) or not GetNumGuildMembers or not GetGuildRosterInfo then
+		return name
+	end
+	local count = GetNumGuildMembers()
+	if type(count) ~= "number" or count < 1 then
+		return name
+	end
+	local want = string.lower(SK.FirstName(name))
+	local found = nil
+	for i = 1, count do
+		local full = SK.PersonName(GetGuildRosterInfo(i))
+		if SK.HasSurname(full) and string.lower(SK.FirstName(full)) == want then
+			if found and string.lower(found) ~= string.lower(full) then
+				return name
+			end
+			found = full
+		end
+	end
+	return found or name
+end
+
+local function identity(rosterName, unit)
+	local fromRoster = SK.PersonName(rosterName)
+	local named = preferFull(fromRoster, fromUnit(unit))
+	return guildFull(named)
+end
+
 local function add(out, name, displayName, classFile)
-	name = SK.ShortName(name)
+	name = SK.PersonName(name)
 	if name == "" then
 		return
 	end
@@ -37,13 +97,13 @@ function SK.Roster:Resolve(name)
 	if exact then
 		return exact.name, exact.class, nil
 	end
-	if string.find(name, " ", 1, true) then
+	if SK.HasSurname(name) then
 		return nil, nil, nil
 	end
-	local first = string.lower(string.match(name, "^(%S+)") or name)
+	local first = string.lower(SK.FirstName(name))
 	local hits = {}
 	for _, member in pairs(members) do
-		local memberFirst = string.lower(string.match(member.name, "^(%S+)") or member.name)
+		local memberFirst = string.lower(SK.FirstName(member.name))
 		if memberFirst == first then
 			table.insert(hits, member)
 		end
@@ -57,6 +117,34 @@ function SK.Roster:Resolve(name)
 	return nil, nil, nil
 end
 
+function SK.Roster:PasteText()
+	local members = {}
+	if IsInRaid and IsInRaid() then
+		members = self:RaidMembers()
+	else
+		local found = self:Members()
+		for _, member in pairs(found) do
+			table.insert(members, member)
+		end
+		table.sort(members, function(a, b)
+			return (a.name or "") < (b.name or "")
+		end)
+	end
+	local lines = {}
+	for i = 1, #members do
+		local member = members[i]
+		local name = member.name or ""
+		if name ~= "" then
+			if member.class and member.class ~= "" then
+				table.insert(lines, name .. " " .. member.class)
+			else
+				table.insert(lines, name)
+			end
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
 function SK.Roster:RaidMembers()
 	local list = {}
 	if not IsInRaid or not IsInRaid() or not GetRaidRosterInfo or not GetNumGroupMembers then
@@ -64,7 +152,7 @@ function SK.Roster:RaidMembers()
 	end
 	for i = 1, GetNumGroupMembers() do
 		local name, _, _, _, displayName, classFile = GetRaidRosterInfo(i)
-		name = SK.ShortName(name)
+		name = identity(name, "raid" .. i)
 		if name ~= "" then
 			table.insert(list, {
 				name = name,
@@ -111,17 +199,17 @@ function SK.Roster:Members()
 	if IsInRaid and IsInRaid() and GetRaidRosterInfo and GetNumGroupMembers then
 		for i = 1, GetNumGroupMembers() do
 			local name, _, _, _, displayName, classFile = GetRaidRosterInfo(i)
-			add(out, name, displayName, classFile)
+			add(out, identity(name, "raid" .. i), displayName, classFile)
 		end
 		return out
 	end
 	if IsInGroup and IsInGroup() and GetNumGroupMembers then
 		local displayName, classFile = UnitClass("player")
-		add(out, UnitName("player"), displayName, classFile)
+		add(out, identity(nil, "player"), displayName, classFile)
 		for i = 1, GetNumGroupMembers() - 1 do
 			local unit = "party" .. i
 			displayName, classFile = UnitClass(unit)
-			add(out, UnitName(unit), displayName, classFile)
+			add(out, identity(nil, unit), displayName, classFile)
 		end
 	end
 	return out

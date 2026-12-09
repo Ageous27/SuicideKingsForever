@@ -173,7 +173,7 @@ local function makeList(id, name, fixed)
 end
 
 local function makeTeam(id, name, listId)
-	local list = makeList(listId, "Main", true)
+	local list = makeList(listId, "Main List", true)
 	return {
 		id = id,
 		name = name,
@@ -289,6 +289,27 @@ function SK.Teams:Ensure()
 	local team = db.teams[db.team]
 	if team and (not db.list or not team.lists[db.list]) then
 		db.list = team.listOrder[1]
+	end
+	if team then
+		local saved = 0
+		local rows = SKDB and SKDB.list or {}
+		for i = 1, #rows do
+			if rows[i].name and rows[i].name ~= "" then
+				saved = saved + 1
+			end
+		end
+		local people = 0
+		for _ in pairs(team.people or {}) do
+			people = people + 1
+		end
+		if saved == 0 and people == 0 then
+			for i = 1, #team.listOrder do
+				local list = team.lists[team.listOrder[i]]
+				if list and list.fixed and list.name == "Main" then
+					list.name = "Main List"
+				end
+			end
+		end
 	end
 	if not booted then
 		booted = true
@@ -407,7 +428,7 @@ function SK.Teams:Rename(oldName, newName)
 end
 
 local function firstWord(name)
-	return string.lower(string.match(name, "^(%S+)") or name)
+	return string.lower(SK.FirstName(name))
 end
 
 local noteRoster
@@ -478,7 +499,7 @@ local function collapseShortNames(team, raid)
 	end
 	local shorts = {}
 	for key, person in pairs(team.people) do
-		if person.name and person.name ~= "" and not string.find(person.name, " ", 1, true) then
+		if person.name and person.name ~= "" and not SK.HasSurname(person.name) then
 			table.insert(shorts, key)
 		end
 	end
@@ -562,7 +583,7 @@ function SK.Teams:MatchRaid()
 	for first, indexes in pairs(pending) do
 		local rows = {}
 		for _, person in pairs(team.people) do
-			if person.name and person.name ~= "" and not usedPerson[string.lower(person.name)] and not string.find(person.name, " ", 1, true) and firstWord(person.name) == first then
+			if person.name and person.name ~= "" and not usedPerson[string.lower(person.name)] and not SK.HasSurname(person.name) and firstWord(person.name) == first then
 				table.insert(rows, person)
 			end
 		end
@@ -862,6 +883,150 @@ local function publish(reason)
 	if SK.Events then
 		SK.Events:Fire("SK_LIST_CHANGED", reason or "team")
 	end
+end
+
+local function orderOn(team, list)
+	local openRows = {}
+	local placed = {}
+	for key, person in pairs(team.people or {}) do
+		if not person.pug and list.members[key] then
+			local row = { key = key, name = person.name, position = list.pos[key] }
+			if row.position then
+				table.insert(placed, row)
+			else
+				table.insert(openRows, row)
+			end
+		end
+	end
+	table.sort(openRows, function(a, b)
+		return (a.name or "") < (b.name or "")
+	end)
+	table.sort(placed, function(a, b)
+		return a.position < b.position
+	end)
+	local order = {}
+	for i = 1, #openRows do
+		table.insert(order, openRows[i])
+	end
+	for i = 1, #placed do
+		table.insert(order, placed[i])
+	end
+	return order
+end
+
+local function findOn(order, name)
+	local key = string.lower(name or "")
+	for i = 1, #order do
+		if order[i].key == key then
+			return i
+		end
+	end
+	return nil
+end
+
+local function nudgeOne(team, list, name, dir)
+	local order = orderOn(team, list)
+	local index = findOn(order, name)
+	if not index then
+		return false
+	end
+	local row = order[index]
+	local other = order[index + dir]
+	if not other or (row.position == nil) ~= (other.position == nil) then
+		return false
+	end
+	if not row.position or not other.position then
+		return false
+	end
+	list.pos[row.key], list.pos[other.key] = other.position, row.position
+	return true
+end
+
+local function bottomOne(team, list, name)
+	local order = orderOn(team, list)
+	local index = findOn(order, name)
+	if not index then
+		return false
+	end
+	local row = order[index]
+	if not row.position then
+		return false
+	end
+	local maxPos = row.position
+	for i = 1, #order do
+		local other = order[i]
+		if other.position and other.position > maxPos then
+			maxPos = other.position
+		end
+	end
+	if row.position == maxPos then
+		return false
+	end
+	local old = row.position
+	for i = 1, #order do
+		local other = order[i]
+		if other.key ~= row.key and other.position and other.position > old then
+			list.pos[other.key] = other.position - 1
+		end
+	end
+	list.pos[row.key] = maxPos
+	return true
+end
+
+local function targetLists(team, listId)
+	local targets = {}
+	if listId then
+		local list = team.lists[listId]
+		if not list then
+			return nil
+		end
+		targets[1] = list
+		return targets
+	end
+	for i = 1, #team.listOrder do
+		local list = team.lists[team.listOrder[i]]
+		if list then
+			table.insert(targets, list)
+		end
+	end
+	return targets
+end
+
+local function shiftLists(name, listId, apply)
+	if not SK.Session:IsOfficer() then
+		return "Officer only"
+	end
+	if SK.Session:TeamIsLocked() then
+		return "The raid is locked."
+	end
+	SK.Teams:Flush()
+	local team = SK.Teams:Team()
+	if not team then
+		return "That team is gone."
+	end
+	local targets = targetLists(team, listId)
+	if not targets then
+		return "That list is not on this team."
+	end
+	for i = 1, #targets do
+		apply(team, targets[i], name)
+	end
+	SK.Teams:Materialize()
+	publish("move")
+	return nil
+end
+
+function SK.Teams:Nudge(name, dir, listId)
+	dir = dir < 0 and -1 or 1
+	return shiftLists(name, listId, function(team, list, who)
+		nudgeOne(team, list, who, dir)
+	end)
+end
+
+function SK.Teams:SendBottom(name, listId)
+	return shiftLists(name, listId, function(team, list, who)
+		bottomOne(team, list, who)
+	end)
 end
 
 function SK.Teams:SelectList(id)
@@ -1499,7 +1664,78 @@ function SK.Teams:Pieces(lockedFlag)
 	return pieces
 end
 
-function SK.Teams:ApplyPieces(parts, lockedFallback)
+local function raiderKey()
+	local readName = UnitNameUnmodified or UnitName
+	if type(readName) ~= "function" then
+		return ""
+	end
+	local ok, name, second = pcall(readName, "player")
+	if not ok or type(name) ~= "string" or name == "" then
+		return ""
+	end
+	local full = SK.PersonName(name, second)
+	if type(full) ~= "string" or full == "" then
+		return ""
+	end
+	return string.lower(full)
+end
+
+local function keepRaider(order, teams)
+	local me = raiderKey()
+	if me == "" then
+		return order, teams
+	end
+	local nextOrder = {}
+	local nextTeams = {}
+	for i = 1, #order do
+		local team = teams[order[i]]
+		local key = nil
+		if team and team.people and team.people[me] then
+			key = me
+		elseif team and team.people then
+			for personKey, person in pairs(team.people) do
+				if personKey == me or string.lower(person.name or "") == me then
+					key = personKey
+					break
+				end
+			end
+		end
+		if key and team then
+			local lists = {}
+			local listOrder = {}
+			for n = 1, #team.listOrder do
+				local list = team.lists[team.listOrder[n]]
+				if list and list.members[key] then
+					lists[list.id] = list
+					table.insert(listOrder, list.id)
+				end
+			end
+			local onList = {}
+			for n = 1, #listOrder do
+				local list = lists[listOrder[n]]
+				for personKey, on in pairs(list.members or {}) do
+					if on then
+						onList[personKey] = true
+					end
+				end
+			end
+			local people = {}
+			for personKey, person in pairs(team.people) do
+				if onList[personKey] or personKey == key then
+					people[personKey] = person
+				end
+			end
+			team.people = people
+			team.lists = lists
+			team.listOrder = listOrder
+			nextTeams[team.id] = team
+			table.insert(nextOrder, team.id)
+		end
+	end
+	return nextOrder, nextTeams
+end
+
+function SK.Teams:ApplyPieces(parts, lockedFallback, forRaider)
 	local built = {}
 	local builtOrder = {}
 	local currentTeam = nil
@@ -1580,12 +1816,29 @@ function SK.Teams:ApplyPieces(parts, lockedFallback)
 		end
 	end
 	finish()
-	if #builtOrder == 0 then
+	local received = #builtOrder > 0
+	if forRaider then
+		builtOrder, built = keepRaider(builtOrder, built)
+	end
+	if #builtOrder == 0 and not (forRaider and received) then
 		return
 	end
 	local db = bank()
 	local viewing = db.team
 	local viewingList = db.list
+	if forRaider then
+		local keep = {}
+		for i = 1, #builtOrder do
+			keep[builtOrder[i]] = true
+		end
+		for i = #db.teamOrder, 1, -1 do
+			local id = db.teamOrder[i]
+			if not keep[id] then
+				table.remove(db.teamOrder, i)
+				db.teams[id] = nil
+			end
+		end
+	end
 	for i = 1, #builtOrder do
 		local id = builtOrder[i]
 		local known = false
@@ -1615,7 +1868,7 @@ function SK.Teams:ApplyPieces(parts, lockedFallback)
 		end
 	else
 		db.team = builtOrder[1]
-		db.list = built[db.team].listOrder[1]
+		db.list = db.team and built[db.team] and built[db.team].listOrder[1] or nil
 		touchedView = true
 	end
 	if touchedView then

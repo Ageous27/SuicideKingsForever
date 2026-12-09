@@ -40,6 +40,29 @@ local function splitLine(line)
 	return fields, sep
 end
 
+local function plainNameClass(line)
+	local words = {}
+	for word in string.gmatch(line, "%S+") do
+		table.insert(words, word)
+	end
+	if #words >= 2 and SK.ClassName(words[#words]) then
+		local class = words[#words]
+		local pos = ""
+		local first = 1
+		if #words >= 3 then
+			local position = tonumber(words[1])
+			if position and position >= 1 and position == math.floor(position) then
+				pos = words[1]
+				first = 2
+			end
+		end
+		if first <= #words - 1 then
+			return pos, table.concat(words, " ", first, #words - 1), class
+		end
+	end
+	return "", line, ""
+end
+
 local function headerLine(fields)
 	local first = string.lower(fields[1] or "")
 	local second = string.lower(fields[2] or "")
@@ -124,7 +147,7 @@ function SK.Rules.Placement.ParseCSV(text)
 						name = SK.Trim(fields[1] .. " " .. fields[2])
 					end
 				else
-					name = fields[1] or ""
+					pos, name, class = plainNameClass(fields[1] or "")
 				end
 				finishRow(rows, errors, lineNo, pos, name, class)
 			end
@@ -214,6 +237,23 @@ function SK.Rules.Placement.BidDrop(placed, winner, bidders, mode)
 	end
 	if not winnerRow or not winnerRow.position then
 		return placed
+	end
+	if mode == "down" then
+		local nextRow
+		for i = 1, #ordered do
+			local row = ordered[i]
+			if row ~= winnerRow and row.position and row.position > winnerRow.position then
+				if not nextRow or row.position < nextRow.position then
+					nextRow = row
+				end
+			end
+		end
+		if nextRow and not nextRow.hold then
+			local spot = winnerRow.position
+			winnerRow.position = nextRow.position
+			nextRow.position = spot
+		end
+		return ordered
 	end
 	local hole = winnerRow.position
 	for i = 1, #rest do

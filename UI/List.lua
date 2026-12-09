@@ -1,5 +1,6 @@
 local frame = SK.UI:CreateWindow("list", "List")
 frame:SetSize(740, 588)
+local refresh
 local listRoot = CreateFrame("Frame", nil, frame.body)
 listRoot:SetPoint("TOPLEFT", 0, -28)
 listRoot:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -10,7 +11,7 @@ teamBar:SetSize(180, 22)
 teamBar:SetPoint("TOPLEFT", 4, 2)
 teamBar:SetText("Team")
 teamBar:SetScript("OnClick", function(self)
-	if SK.Session:IsLocked() then
+	if SK.Session:IsOfficer() and SK.Session:IsLocked() then
 		return
 	end
 	local teams = SK.Teams:Catalog()
@@ -34,20 +35,26 @@ end)
 
 local listPick = CreateFrame("Button", nil, frame.body, "UIPanelButtonTemplate")
 listPick:SetSize(160, 22)
-listPick:SetPoint("TOPRIGHT", -4, 2)
-listPick:SetText("Main")
+listPick:SetPoint("LEFT", teamBar, "RIGHT", 8, 0)
+listPick:SetText("All Lists")
 listPick:SetScript("OnClick", function(self)
-	local rows = {}
+	local rows = {
+		{
+			label = "All Lists",
+			fn = function()
+				SK.UI.viewListId = nil
+				refresh()
+			end,
+		},
+	}
 	local lists = SK.Teams:Lists()
 	for i = 1, #lists do
 		local entry = lists[i]
 		table.insert(rows, {
 			label = entry.name,
 			fn = function()
-				local err = SK.Teams:SelectList(entry.id)
-				if err then
-					SK.Print(err)
-				end
+				SK.UI.viewListId = entry.id
+				refresh()
 			end,
 		})
 	end
@@ -81,7 +88,6 @@ end)
 
 local buttons = {}
 local message = ""
-local refresh
 
 local notice = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 notice:SetTextColor(1, 0.3, 0.3)
@@ -150,6 +156,9 @@ unlockBtn:Hide()
 local setupHold = {}
 local setupError = ""
 local setupTeam = nil
+local importedText = nil
+local notePaste
+local applyTeamName
 
 local setup = CreateFrame("Frame", nil, frame.body)
 setup:SetPoint("TOPLEFT", 0, 0)
@@ -161,7 +170,7 @@ local setupIntro = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 setupIntro:SetPoint("TOPLEFT", 4, 0)
 setupIntro:SetPoint("TOPRIGHT", -4, 0)
 setupIntro:SetJustifyH("LEFT")
-setupIntro:SetText("Name this raid team, then paste the roster.")
+setupIntro:SetText("Name this raid team. Paste the roster, or click Auto Roster.")
 
 local teamStep = setup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 teamStep:SetPoint("TOPLEFT", 4, -24)
@@ -173,7 +182,11 @@ teamEdit:SetPoint("TOPLEFT", 12, -48)
 teamEdit:SetAutoFocus(false)
 teamEdit:SetMaxLetters(32)
 teamEdit:SetScript("OnEnterPressed", function(self)
-	self:ClearFocus()
+	if applyTeamName then
+		applyTeamName()
+	else
+		self:ClearFocus()
+	end
 end)
 teamEdit:SetScript("OnEscapePressed", function(self)
 	self:ClearFocus()
@@ -205,12 +218,12 @@ rosterHelp:SetPoint("TOPRIGHT", -4, -106)
 rosterHelp:SetJustifyH("LEFT")
 rosterHelp:SetWordWrap(true)
 rosterHelp:SetHeight(28)
-rosterHelp:SetText("Paste one name per line. Position and class are optional. A first name fills in the last name and class from the raid. Tabs or commas both work. This lands on the first list.")
+rosterHelp:SetText("One name per line, or click Auto Roster. Position and class are optional. Continue saves this on the first list.")
 
 local pasteBack = CreateFrame("Frame", nil, setup, "BackdropTemplate")
 pasteBack:SetPoint("TOPLEFT", 4, -136)
 pasteBack:SetPoint("TOPRIGHT", -4, -136)
-pasteBack:SetHeight(150)
+pasteBack:SetHeight(110)
 pasteBack:SetBackdrop({
 	bgFile = "Interface\\Buttons\\WHITE8X8",
 	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -308,6 +321,9 @@ paste:SetScript("OnTextChanged", function(self)
 		lines = lines + 1
 	end
 	self:SetHeight(math.max(140, lines * 14 + 14))
+	if notePaste then
+		notePaste()
+	end
 end)
 pasteScroll:SetScript("OnMouseWheel", function(self, delta)
 	local maxScroll = math.max(0, paste:GetHeight() - self:GetHeight())
@@ -321,8 +337,25 @@ pasteBack:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
 
 local importBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
 importBtn:SetSize(180, 22)
-importBtn:SetPoint("TOPLEFT", 4, -294)
-importBtn:SetText("Import onto Main")
+importBtn:SetPoint("TOPLEFT", 4, -254)
+importBtn:SetText("Auto Roster")
+importBtn:SetScript("OnEnter", function(self)
+	if not GameTooltip then
+		return
+	end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Auto Roster", 1, 0.82, 0)
+	GameTooltip:AddLine("Uses the current group or raid to create the initial raid team roster.", 1, 1, 1, true)
+	GameTooltip:Show()
+	if SK.UI and SK.UI.LiftTooltip then
+		SK.UI.LiftTooltip()
+	end
+end)
+importBtn:SetScript("OnLeave", function()
+	if GameTooltip then
+		GameTooltip:Hide()
+	end
+end)
 
 local setupStatus = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 setupStatus:SetPoint("LEFT", importBtn, "RIGHT", 12, 0)
@@ -332,41 +365,142 @@ setupStatus:SetHeight(32)
 setupStatus:SetWordWrap(true)
 
 local listStep = setup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-listStep:SetPoint("TOPLEFT", 4, -330)
+listStep:SetPoint("TOPLEFT", 4, -286)
 listStep:SetText("More lists")
 
 local listHelp = setup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-listHelp:SetPoint("TOPLEFT", 4, -348)
-listHelp:SetPoint("TOPRIGHT", -4, -348)
+listHelp:SetPoint("TOPLEFT", 4, -304)
+listHelp:SetPoint("TOPRIGHT", -4, -304)
 listHelp:SetJustifyH("LEFT")
 listHelp:SetJustifyV("TOP")
 listHelp:SetWordWrap(true)
-listHelp:SetHeight(28)
-listHelp:SetText("Import the roster first. A new list then starts with those names and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
-
-local listLine = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-listLine:SetPoint("TOPLEFT", 4, -378)
-listLine:SetPoint("TOPRIGHT", -4, -378)
-listLine:SetJustifyH("LEFT")
-listLine:SetText("Current List: Main")
+listHelp:SetHeight(32)
+listHelp:SetText("Default is a single list for all items. If you want multiple lists such as Tier Gear, Weapons, etc, add them here.")
 
 local listEdit = CreateFrame("EditBox", nil, setup, "InputBoxTemplate")
 listEdit:SetSize(220, 20)
-listEdit:SetPoint("TOPLEFT", 12, -400)
-listEdit:SetAutoFocus(false)
-listEdit:SetMaxLetters(32)
-listEdit:SetScript("OnEscapePressed", function(self)
-	self:ClearFocus()
-end)
+listEdit:Hide()
+
+local teamHead = setup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+teamHead:SetPoint("TOPLEFT", 4, -338)
+teamHead:SetText("Raid teams")
+
+local listHead = setup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+listHead:SetPoint("TOPLEFT", 224, -338)
+listHead:SetText("Lists")
+
+local teamScroll = CreateFrame("ScrollFrame", nil, setup)
+teamScroll:SetPoint("TOPLEFT", 4, -356)
+teamScroll:SetSize(210, 64)
+local teamContent = CreateFrame("Frame", nil, teamScroll)
+teamContent:SetSize(200, 28)
+teamScroll:SetScrollChild(teamContent)
+if teamScroll.SetClipsChildren then
+	teamScroll:SetClipsChildren(true)
+end
+
+local listScroll = CreateFrame("ScrollFrame", nil, setup)
+listScroll:SetPoint("TOPLEFT", 224, -356)
+listScroll:SetSize(220, 64)
+local listContent = CreateFrame("Frame", nil, listScroll)
+listContent:SetSize(210, 36)
+listScroll:SetScrollChild(listContent)
+if listScroll.SetClipsChildren then
+	listScroll:SetClipsChildren(true)
+end
+
+local function wheel(scroll, content)
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local maxScroll = math.max(0, content:GetHeight() - self:GetHeight())
+		local nextValue = math.min(maxScroll, math.max(0, self:GetVerticalScroll() - delta * 20))
+		self:SetVerticalScroll(nextValue)
+	end)
+end
+wheel(teamScroll, teamContent)
+wheel(listScroll, listContent)
+
+local function paintMiniRow(row, selected, title, sub)
+	row.name:SetText(title or "")
+	if row.sub then
+		row.sub:SetText(sub or "")
+	end
+	if selected then
+		row.bar:Show()
+		if row.bg.SetColorTexture then
+			row.bg:SetColorTexture(0.22, 0.16, 0.06, 0.95)
+		end
+	else
+		row.bar:Hide()
+		if row.bg.SetColorTexture then
+			row.bg:SetColorTexture(0.1, 0.09, 0.08, 0.9)
+		end
+	end
+end
+
+local function makeMiniRow(parent, width, height, withSub)
+	local row = CreateFrame("Button", nil, parent)
+	row:SetSize(width, height)
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	row.bg = row:CreateTexture(nil, "BACKGROUND")
+	row.bg:SetAllPoints()
+	if row.bg.SetColorTexture then
+		row.bg:SetColorTexture(0.1, 0.09, 0.08, 0.9)
+	end
+	row.bar = row:CreateTexture(nil, "ARTWORK")
+	row.bar:SetWidth(3)
+	row.bar:SetPoint("TOPLEFT", 1, -2)
+	row.bar:SetPoint("BOTTOMLEFT", 1, 2)
+	row.bar:SetColorTexture(1, 0.82, 0, 1)
+	row.bar:Hide()
+	row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.name:SetJustifyH("LEFT")
+	if withSub then
+		row.name:SetPoint("TOPLEFT", 10, -2)
+		row.name:SetPoint("RIGHT", -4, 0)
+		row.sub = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		row.sub:SetPoint("BOTTOMLEFT", 10, 2)
+		row.sub:SetPoint("RIGHT", -4, 0)
+		row.sub:SetJustifyH("LEFT")
+	else
+		row.name:SetPoint("LEFT", 10, 0)
+		row.name:SetPoint("RIGHT", -4, 0)
+	end
+	return row
+end
+
+local setupTeamRows = {}
+local function setupTeamRow(index)
+	local row = setupTeamRows[index]
+	if row then
+		return row
+	end
+	row = makeMiniRow(teamContent, 200, 28, false)
+	row:SetPoint("TOPLEFT", 0, -((index - 1) * 28))
+	setupTeamRows[index] = row
+	return row
+end
+
+local setupListRows = {}
+local function setupListRow(index)
+	local row = setupListRows[index]
+	if row then
+		return row
+	end
+	row = makeMiniRow(listContent, 210, 36, true)
+	row:SetPoint("TOPLEFT", 0, -((index - 1) * 36))
+	setupListRows[index] = row
+	return row
+end
 
 local addListBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
-addListBtn:SetSize(90, 22)
-addListBtn:SetPoint("LEFT", listEdit, "RIGHT", 12, 0)
-addListBtn:SetText("Add list")
+addListBtn:SetSize(100, 20)
+addListBtn:SetPoint("TOPLEFT", 224, -422)
+addListBtn:SetText("New list")
 
 local continueBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
-continueBtn:SetSize(120, 22)
-continueBtn:SetPoint("TOPLEFT", 4, -434)
+continueBtn:SetSize(100, 20)
+continueBtn:SetPoint("TOPLEFT", teamScroll, "BOTTOMLEFT", 0, -2)
 continueBtn:SetText("Continue")
 continueBtn:Hide()
 
@@ -401,12 +535,30 @@ ask.create:SetSize(90, 22)
 ask.create:SetPoint("BOTTOMRIGHT", -40, 16)
 ask.create:SetText("Create")
 
+local askAction
+
 local function hideAsk()
 	ask:Hide()
 	ask.edit:ClearFocus()
 end
 
+local function showNameAsk(titleText, accept, initial, fn)
+	ask.title:SetText(titleText)
+	ask.create:SetText(accept or "Save")
+	ask.edit:SetText(initial or "")
+	askAction = fn
+	ask:Show()
+	ask:Raise()
+	ask.edit:SetFocus()
+	if ask.edit.HighlightText then
+		ask.edit:HighlightText()
+	end
+end
+
 local function teamHasCore()
+	if SK.List and SK.List.Core and #SK.List:Core() > 0 then
+		return true
+	end
 	if not SK.Teams then
 		return false
 	end
@@ -417,6 +569,17 @@ local function teamHasCore()
 		end
 	end
 	return false
+end
+
+local function rosterPending()
+	local text = paste:GetText() or ""
+	if SK.Trim(text) == "" then
+		return false
+	end
+	if text ~= (importedText or "") then
+		return true
+	end
+	return not teamHasCore()
 end
 
 local function fixedList()
@@ -435,6 +598,7 @@ local function paintSetup(ready)
 	if setupTeam ~= teamId then
 		setupTeam = teamId
 		setupError = ""
+		importedText = nil
 		if not teamEdit:HasFocus() then
 			teamEdit:SetText(SK.Teams:TeamName())
 		end
@@ -447,24 +611,135 @@ local function paintSetup(ready)
 	local teams = SK.Teams:Catalog()
 	switchBtn:SetShown(#teams > 1)
 	local first = fixedList()
-	local firstName = first and first.name or "Main"
-	importBtn:SetText("Import onto " .. firstName)
-	listLine:SetText("Current List: " .. SK.Teams:ListName())
-	addListBtn:SetEnabled(ready and not blocked)
-	continueBtn:SetShown(ready)
+	local firstName = first and first.name or "Main List"
+	importBtn:SetText("Auto Roster")
+	listHelp:SetText("Default is a single list for all items. If you want multiple lists such as Tier Gear, Weapons, etc, add them here.")
+	local catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		local entry = catalog[i]
+		local row = setupTeamRow(i)
+		local label = entry.name
+		if SK.Session:TeamIsLocked(entry.id) then
+			label = entry.name .. "  ·  locked"
+		end
+		paintMiniRow(row, entry.id == teamId, label)
+		row:SetScript("OnClick", function(_, mouse)
+			if mouse == "RightButton" then
+				if blocked or SK.Session:TeamIsLocked(entry.id) then
+					return
+				end
+				local menu = {
+					{
+						label = "Rename",
+						fn = function()
+							showNameAsk("Rename team", "Rename", entry.name, function(text)
+								return SK.Teams:RenameTeam(text, entry.id)
+							end)
+						end,
+					},
+				}
+				if #catalog > 1 then
+					table.insert(menu, {
+						label = "Remove",
+						fn = function()
+							local err = SK.Teams:RemoveTeam(entry.id)
+							if err then
+								setupError = err
+							else
+								setupError = ""
+							end
+							refresh()
+						end,
+					})
+				end
+				SK.UI:Pick(row, menu)
+				return
+			end
+			local err = SK.Teams:SelectTeam(entry.id)
+			if err then
+				setupError = err
+			else
+				setupError = ""
+			end
+			refresh()
+		end)
+		row:Show()
+	end
+	for i = #catalog + 1, #setupTeamRows do
+		setupTeamRows[i]:Hide()
+	end
+	teamContent:SetHeight(math.max(28, #catalog * 28))
+	local lists = SK.Teams:Lists()
+	local active = SK.Teams:ListId()
+	for i = 1, #lists do
+		local entry = lists[i]
+		local row = setupListRow(i)
+		paintMiniRow(row, entry.id == active, entry.name, SK.Teams:RuleBlurb(entry.id))
+		row:SetScript("OnClick", function(_, mouse)
+			if mouse == "RightButton" then
+				if blocked then
+					return
+				end
+				local menu = {
+					{
+						label = "Rename",
+						fn = function()
+							showNameAsk("Rename list", "Rename", entry.name, function(text)
+								return SK.Teams:RenameList(text, entry.id)
+							end)
+						end,
+					},
+				}
+				if not entry.fixed then
+					table.insert(menu, {
+						label = "Remove",
+						fn = function()
+							local err = SK.Teams:RemoveList(entry.id)
+							if err then
+								setupError = err
+							else
+								setupError = ""
+							end
+							refresh()
+						end,
+					})
+				end
+				SK.UI:Pick(row, menu)
+				return
+			end
+			local err = SK.Teams:SelectList(entry.id)
+			if err then
+				setupError = err
+			else
+				setupError = ""
+			end
+			refresh()
+		end)
+		row:Show()
+	end
+	for i = #lists + 1, #setupListRows do
+		setupListRows[i]:Hide()
+	end
+	listContent:SetHeight(math.max(36, #lists * 36))
+	local text = paste:GetText() or ""
+	local named = SK.Trim(text) ~= ""
+	local pending = rosterPending()
+	addListBtn:SetEnabled(not blocked)
+	continueBtn:SetShown(ready or named)
 	importBtn:SetEnabled(not blocked)
 	renameBtn:SetEnabled(not SK.Session:TeamIsLocked())
 	newTeamBtn:SetEnabled(not SK.Session:Live())
-	if ready then
+	if ready and not pending then
 		setupIntro:SetText("Add a list if weapons or trinkets need their own order. Continue when you are done.")
-		listHelp:SetText("A new list starts with this roster and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
 	else
-		setupIntro:SetText("Name this raid team, then paste the roster.")
-		listHelp:SetText("Import the roster first. A new list then starts with those names and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
+		setupIntro:SetText("Name this raid team. Paste the roster, or click Auto Roster.")
 	end
 	if setupError ~= "" then
 		setupStatus:SetTextColor(1, 0.3, 0.3)
 		setupStatus:SetText(setupError)
+	elseif pending then
+		setupStatus:SetTextColor(1, 0.82, 0)
+		setupStatus:SetText("Continue saves this roster.")
 	elseif ready then
 		local count = #SK.List:Core()
 		setupStatus:SetTextColor(1, 0.82, 0)
@@ -497,7 +772,12 @@ local function showSetup(ready)
 	setup:Show()
 end
 
-renameBtn:SetScript("OnClick", function()
+local renaming = false
+applyTeamName = function()
+	if renaming then
+		return
+	end
+	renaming = true
 	local err = SK.Teams:RenameTeam(teamEdit:GetText())
 	if err then
 		setupError = err
@@ -505,21 +785,24 @@ renameBtn:SetScript("OnClick", function()
 		setupError = ""
 		teamEdit:ClearFocus()
 	end
+	renaming = false
 	refresh()
-end)
+end
+
+renameBtn:SetScript("OnClick", applyTeamName)
 
 newTeamBtn:SetScript("OnClick", function()
-	ask.edit:SetText("")
-	ask:Show()
-	ask:Raise()
-	ask.edit:SetFocus()
+	showNameAsk("New team", "Create", "", function(name)
+		return SK.Teams:AddTeam(name)
+	end)
 end)
 
 ask.cancel:SetScript("OnClick", hideAsk)
 ask.create:SetScript("OnClick", function()
 	local name = ask.edit:GetText()
+	local fn = askAction
 	hideAsk()
-	local err = SK.Teams:AddTeam(name)
+	local err = fn and fn(name)
 	if err then
 		setupError = err
 	else
@@ -553,6 +836,57 @@ switchBtn:SetScript("OnClick", function(self)
 	SK.UI:Pick(self, rows)
 end)
 
+local function importPaste()
+	if SK.Session:TeamIsLocked() then
+		return "The raid is locked."
+	end
+	if SK.Session:Live() then
+		return "An item is live."
+	end
+	local text = paste:GetText() or ""
+	local rows, errors = SK.Rules.Placement.ParseCSV(text)
+	if #errors > 0 then
+		return table.concat(errors, " ")
+	end
+	if #rows == 0 then
+		return "Paste a list first."
+	end
+	local normalized, err = SK.Rules.Placement.Normalize(rows)
+	if not normalized then
+		return err or "That list could not be read."
+	end
+	local first = fixedList()
+	if first then
+		local selErr = SK.Teams:SelectList(first.id)
+		if selErr then
+			return selErr
+		end
+	end
+	local teamId = SK.Teams:TeamId()
+	if teamId then
+		setupHold[teamId] = true
+	end
+	local replaceErr = SK.List:ReplaceRoster(normalized)
+	if replaceErr then
+		if teamId then
+			setupHold[teamId] = nil
+		end
+		return replaceErr
+	end
+	importedText = text
+	return nil
+end
+
+local function needsImport()
+	return rosterPending()
+end
+
+notePaste = function()
+	if setup:IsShown() and refresh then
+		refresh()
+	end
+end
+
 importBtn:SetScript("OnClick", function()
 	if SK.Session:TeamIsLocked() then
 		setupError = "The raid is locked."
@@ -564,67 +898,137 @@ importBtn:SetScript("OnClick", function()
 		refresh()
 		return
 	end
-	local rows, errors = SK.Rules.Placement.ParseCSV(paste:GetText())
-	if #errors > 0 then
-		setupError = table.concat(errors, " ")
+	local text = SK.Roster:PasteText()
+	if text == "" then
+		setupError = "Nobody is in the group."
 		refresh()
 		return
 	end
-	if #rows == 0 then
-		setupError = "Paste a list first."
+	paste:SetText(text)
+	paste:SetFocus()
+	setupError = ""
+	refresh()
+end)
+
+local listAsk = CreateFrame("Frame", "SKFSetupList", UIParent, "BackdropTemplate")
+listAsk:SetSize(340, 168)
+listAsk:SetFrameStrata("TOOLTIP")
+listAsk:SetClampedToScreen(true)
+listAsk:SetBackdrop({
+	bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+	edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+	tile = true,
+	tileSize = 32,
+	edgeSize = 32,
+	insets = { left = 11, right = 12, top = 12, bottom = 11 },
+})
+listAsk:Hide()
+listAsk:SetPoint("CENTER")
+listAsk.title = listAsk:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+listAsk.title:SetPoint("TOP", 0, -16)
+listAsk.title:SetText("New list")
+listAsk.edit = CreateFrame("EditBox", nil, listAsk, "InputBoxTemplate")
+listAsk.edit:SetSize(180, 20)
+listAsk.edit:SetPoint("TOP", 20, -50)
+listAsk.edit:SetAutoFocus(false)
+listAsk.edit:SetMaxLetters(32)
+listAsk.nameLabel = listAsk:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+listAsk.nameLabel:SetPoint("RIGHT", listAsk.edit, "LEFT", -8, 0)
+listAsk.nameLabel:SetText("Name")
+local listCopy = nil
+listAsk.copy = CreateFrame("Button", nil, listAsk, "UIPanelButtonTemplate")
+listAsk.copy:SetSize(180, 22)
+listAsk.copy:SetPoint("TOP", 20, -82)
+listAsk.copy:SetText("Blank positions")
+listAsk.copyLabel = listAsk:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+listAsk.copyLabel:SetPoint("RIGHT", listAsk.copy, "LEFT", -8, 0)
+listAsk.copyLabel:SetText("People")
+listAsk.cancel = CreateFrame("Button", nil, listAsk, "UIPanelButtonTemplate")
+listAsk.cancel:SetSize(90, 22)
+listAsk.cancel:SetPoint("BOTTOMLEFT", 48, 16)
+listAsk.cancel:SetText("Cancel")
+listAsk.create = CreateFrame("Button", nil, listAsk, "UIPanelButtonTemplate")
+listAsk.create:SetSize(90, 22)
+listAsk.create:SetPoint("BOTTOMRIGHT", -48, 16)
+listAsk.create:SetText("Create")
+
+local function hideListAsk()
+	listAsk:Hide()
+	listAsk.edit:ClearFocus()
+end
+
+listAsk.copy:SetScript("OnClick", function(self)
+	local rows = {
+		{
+			label = "Blank positions",
+			fn = function()
+				listCopy = nil
+				listAsk.copy:SetText("Blank positions")
+			end,
+		},
+	}
+	local lists = SK.Teams:Lists()
+	for i = 1, #lists do
+		local entry = lists[i]
+		table.insert(rows, {
+			label = "Copy from " .. entry.name,
+			fn = function()
+				listCopy = entry.id
+				listAsk.copy:SetText(entry.name)
+			end,
+		})
+	end
+	SK.UI:Pick(self, rows)
+end)
+listAsk.cancel:SetScript("OnClick", hideListAsk)
+listAsk.create:SetScript("OnClick", function()
+	local err = SK.Teams:AddList(listAsk.edit:GetText(), listCopy)
+	if err then
+		setupError = err
 		refresh()
 		return
 	end
-	local normalized, err = SK.Rules.Placement.Normalize(rows)
-	if not normalized then
-		setupError = err or "That list could not be read."
-		refresh()
-		return
+	hideListAsk()
+	setupError = ""
+	refresh()
+end)
+listAsk.edit:SetScript("OnEnterPressed", function()
+	listAsk.create:Click()
+end)
+listAsk.edit:SetScript("OnEscapePressed", hideListAsk)
+
+addListBtn:SetScript("OnClick", function()
+	if needsImport() then
+		local err = importPaste()
+		if err then
+			setupError = err
+			refresh()
+			return
+		end
+		setupError = ""
 	end
-	local first = fixedList()
-	if first then
-		local selErr = SK.Teams:SelectList(first.id)
-		if selErr then
-			setupError = selErr
+	listCopy = nil
+	listAsk.copy:SetText("Blank positions")
+	listAsk.edit:SetText("")
+	listAsk:Show()
+	listAsk:Raise()
+	listAsk.edit:SetFocus()
+end)
+
+continueBtn:SetScript("OnClick", function()
+	if needsImport() then
+		local err = importPaste()
+		if err then
+			setupError = err
 			refresh()
 			return
 		end
 	end
-	local teamId = SK.Teams:TeamId()
-	if teamId then
-		setupHold[teamId] = true
-	end
-	local replaceErr = SK.List:ReplaceCore(normalized)
-	if replaceErr then
-		if teamId then
-			setupHold[teamId] = nil
-		end
-		setupError = replaceErr
+	if not teamHasCore() then
+		setupError = "Add at least one name."
 		refresh()
 		return
 	end
-	setupError = ""
-	paste:ClearFocus()
-	refresh()
-end)
-
-addListBtn:SetScript("OnClick", function()
-	local err = SK.Teams:AddList(listEdit:GetText())
-	if err then
-		setupError = err
-	else
-		setupError = ""
-		listEdit:SetText("")
-		listEdit:ClearFocus()
-	end
-	refresh()
-end)
-listEdit:SetScript("OnEnterPressed", function(self)
-	addListBtn:Click()
-	self:ClearFocus()
-end)
-
-continueBtn:SetScript("OnClick", function()
 	local first = fixedList()
 	if first then
 		SK.Teams:SelectList(first.id)
@@ -636,8 +1040,8 @@ continueBtn:SetScript("OnClick", function()
 	setupError = ""
 	paste:ClearFocus()
 	teamEdit:ClearFocus()
-	listEdit:ClearFocus()
 	hideAsk()
+	hideListAsk()
 	refresh()
 end)
 
@@ -662,109 +1066,42 @@ function refresh()
 	end
 	setup:Hide()
 	hideAsk()
+	if listAsk then
+		listAsk:Hide()
+	end
 	teamBar:Show()
+	listPick:Show()
 	if SK.Teams then
 		teamBar:SetText(SK.Teams:TeamName())
-		teamBar:SetEnabled(not SK.Session:IsLocked())
+		local officerLocked = officer and SK.Session:IsLocked()
+		teamBar:SetEnabled(not officerLocked and true or false)
 		local lists = SK.Teams:Lists()
-		if #lists > 1 then
-			listPick:SetText(SK.Teams:ListName())
-			listPick:Show()
+		local viewId = SK.UI.viewListId
+		local viewName = nil
+		for i = 1, #lists do
+			if lists[i].id == viewId then
+				viewName = lists[i].name
+			end
+		end
+		if not viewName then
+			SK.UI.viewListId = nil
+			listPick:SetText("All Lists")
 		else
-			listPick:Hide()
+			listPick:SetText(viewName)
 		end
 	end
-	local reconcileMode = SK.Session:IsOfficer() and not SK.Session:TeamIsLocked()
-	local modeName = reconcileMode and "Reconcile" or "List"
+	local reconcileMode = officer and not SK.Session:TeamIsLocked()
 	if frame.page then
-		frame.page:SetText(modeName)
+		frame.page:SetText(reconcileMode and "Reconcile" or "List")
 	end
 	if frame.menuButton then
-		frame.menuButton:SetText(modeName)
+		frame.menuButton:SetText("List")
 	end
-	if reconcileMode then
-		listRoot:Hide()
-		if SK.UI.ShowReconcile then
-			SK.UI.ShowReconcile(message)
-		end
-		message = ""
-		return
+	listRoot:Hide()
+	if SK.UI.ShowReconcile then
+		SK.UI.ShowReconcile(message, SK.UI.viewListId, reconcileMode)
 	end
-	if SK.UI.HideReconcile then
-		SK.UI.HideReconcile()
-	end
-	listRoot:Show()
-	local list = SK.Saved:List()
-	local player = UnitName("player")
-	local mine = player and SK.List:Find(player)
-	if not mine then
-		you:SetText("You are not on this list.")
-	elseif mine.pug then
-		you:SetText("You are " .. mine.name .. ", pug / fill, bottom of the list for this raid.")
-	elseif mine.position then
-		you:SetText(string.format("You are %s, position %d, %s.", mine.name, mine.position, SK.List.StatusText(mine)))
-	else
-		you:SetText("You are " .. mine.name .. ", unseeded.")
-	end
-	local core = SK.List:Core()
-	local unseeded = 0
-	for i = 1, #core do
-		if not core[i].position then
-			unseeded = unseeded + 1
-		end
-	end
-	local pugs = SK.List:Pugs()
-	local seed = SK.Session:IsSeeding() and " Seeding." or ""
-	summary:SetText(string.format("%d core. %d unseeded. %d pug / fill.%s", #core, unseeded, #pugs, seed))
-
-	for i = 1, #list do
-		local button = rowButton(i)
-		local row = list[i]
-		button.rowName = row.name
-		button.pos:SetText(row.position and tostring(row.position) or "—")
-		button.name:SetText(row.name .. (SK.Session.PlusSuffix and SK.Session:PlusSuffix(row.name) or ""))
-		button.name:SetTextColor(classColor(row.class))
-		button.class:SetText(row.class)
-		button.status:SetText(SK.List.StatusText(row))
-		if i % 2 == 0 then
-			button.bg:SetColorTexture(1, 1, 1, 0.04)
-		else
-			button.bg:SetColorTexture(0, 0, 0, 0)
-		end
-		button:Show()
-	end
-	for i = #list + 1, #buttons do
-		buttons[i]:Hide()
-	end
-	local height = math.max(18, #list * 18)
-	content:SetHeight(height)
-	local maxScroll = math.max(0, height - (scroll:GetHeight() > 0 and scroll:GetHeight() or 1))
-	if scroll:GetVerticalScroll() > maxScroll then
-		scroll:SetVerticalScroll(maxScroll)
-	end
-	if #list == 0 then
-		if officer then
-			summary:SetText("The list is empty. Import a CSV.")
-		else
-			summary:SetText("The officer has not set up this raid.")
-		end
-	end
-
-
-	local locked = SK.Session:TeamIsLocked()
-	controls:SetShown(officer)
-	scroll:SetPoint("BOTTOMRIGHT", -16, officer and 56 or 8)
-	notice:ClearAllPoints()
-	notice:SetPoint("BOTTOMLEFT", 4, officer and 30 or 4)
-	notice:SetPoint("BOTTOMRIGHT", -4, officer and 30 or 4)
-	notice:SetText(message)
-	if not officer then
-		unlockBtn:Hide()
-		return
-	end
-	endBtn:SetEnabled(#pugs > 0)
-	unlockBtn:SetShown(locked)
-	unlockBtn:SetEnabled(locked)
+	message = ""
 end
 
 endBtn:SetScript("OnClick", function()
