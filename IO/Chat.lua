@@ -87,6 +87,8 @@ local function onTalk(text, sender)
 end
 
 local pendingRoll = nil
+local ignoredOwn = nil
+local rollSerial = 0
 local rollWatch = CreateFrame("Frame")
 rollWatch:Hide()
 
@@ -171,12 +173,24 @@ local function recordRoll(name, roll, low, high)
 	if mine then
 		name = UnitName("player")
 	end
+	if mine and ignoredOwn and high == ignoredOwn.high and time() - (ignoredOwn.at or 0) <= 5 then
+		local sameHigh = pendingRoll and pendingRoll.high == high and pendingRoll.token ~= ignoredOwn.token
+		if not sameHigh then
+			ignoredOwn = nil
+			return
+		end
+	end
+	if mine and pendingRoll and pendingRoll.token ~= rollSerial then
+		pendingRoll = nil
+		rollWatch:Hide()
+		return
+	end
 	if mine and pendingRoll and high == pendingRoll.high and time() - (pendingRoll.at or 0) <= 5 then
 		local choice = pendingRoll.choice
 		pendingRoll = nil
 		rollWatch:Hide()
 		if SK.Session:IsOfficer() then
-			SK.Session:Respond(name, choice, roll, "roll")
+			SK.Session:Respond(name, choice, roll, "popup")
 		elseif SK.Sync and SK.Sync.SendResponse then
 			SK.Sync:SendResponse(choice, roll)
 		end
@@ -205,6 +219,15 @@ local function recordRoll(name, roll, low, high)
 	SK.Session:Respond(name, choice, roll, "roll")
 end
 
+function SK.Chat:CancelPendingRoll()
+	if pendingRoll then
+		ignoredOwn = { high = pendingRoll.high, at = pendingRoll.at, token = pendingRoll.token }
+	end
+	pendingRoll = nil
+	rollSerial = rollSerial + 1
+	rollWatch:Hide()
+end
+
 function SK.Chat:RollFor(choice)
 	local high = 100
 	if choice == "OS" then
@@ -215,7 +238,11 @@ function SK.Chat:RollFor(choice)
 	if chat and chat.GetNumMessages then
 		seen = chat:GetNumMessages() or 0
 	end
-	pendingRoll = { choice = choice, high = high, at = time(), seen = seen }
+	if pendingRoll then
+		ignoredOwn = { high = pendingRoll.high, at = pendingRoll.at, token = pendingRoll.token }
+	end
+	rollSerial = rollSerial + 1
+	pendingRoll = { choice = choice, high = high, at = time(), seen = seen, token = rollSerial }
 	rollWatch.tries = 0
 	rollWatch:Show()
 	if RandomRoll then

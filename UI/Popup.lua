@@ -94,73 +94,24 @@ barText:SetText("15s")
 
 local footnote = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 footnote:SetPoint("BOTTOM", 0, 16)
-footnote:SetText("Pick once. This window closes after your choice.")
+footnote:SetText("You can change this until the roll ends.")
 
 local buttons = {}
 local order = { "Bid", "Roll", "MS", "OS", "Pass" }
 local current = nil
-local picked = nil
-
-local function lockButtons()
-	for i = 1, #order do
-		local button = buttons[order[i]]
-		if button then
-			button:Disable()
-		end
-	end
-end
-
-local function unlockButtons()
-	for i = 1, #order do
-		local button = buttons[order[i]]
-		if button then
-			button:Enable()
-		end
-	end
-end
-
-local function closeAfterChoice()
-	frame.dismissed = frame.token
-	frame:Hide()
-end
 
 local function sendChoice(choice)
-	if picked then
+	if current == choice then
 		return
 	end
-	picked = choice
 	current = choice
-	lockButtons()
-	closeAfterChoice()
-	if choice == "MS" or choice == "OS" or choice == "Roll" then
-		if SK.Chat and SK.Chat.RollFor then
-			SK.Chat:RollFor(choice)
-		end
-		return
+	footnote:SetText("Your choice: " .. choice)
+	local live = SK.Session:Live()
+	if live and live.id and SK.Session.SetPreselect then
+		SK.Session:SetPreselect(live.id, choice)
 	end
-	local name = SK.ShortName(UnitName("player"))
-	if choice == "Bid" then
-		local live = SK.Session:Live()
-		local row
-		if live and live.listId and SK.Teams and SK.Teams.Row then
-			row = SK.Teams:Row(live.listId, name)
-		else
-			row = SK.List:Find(name)
-		end
-		local unseeded = row and not row.pug and not row.position
-		local where = unseeded and "unseeded" or (row and row.position)
-		if where and SK.Chat and SK.Chat.AnnounceBid then
-			SK.Chat:AnnounceBid(row and row.name or name, where)
-		end
-		if (unseeded or SK.Session:PugInRaid()) and SK.Chat and SK.Chat.RollFor then
-			SK.Chat:RollFor("Bid")
-			return
-		end
-	end
-	if SK.Session:IsOfficer() then
-		SK.Session:Respond(name, choice, nil, "popup")
-	elseif SK.Sync and SK.Sync.SendResponse then
-		SK.Sync:SendResponse(choice, nil)
+	if SK.Session.SubmitChoice then
+		SK.Session:SubmitChoice(choice)
 	end
 end
 
@@ -229,17 +180,17 @@ local function refresh(reason)
 		end
 		return
 	end
-	if not frame:IsShown() or frame.token ~= token then
-		picked = nil
-		current = nil
-		unlockButtons()
-		if #allowed == 0 then
+	if frame.token ~= token then
+		frame.token = token
+		current = SK.Session.CommitPreselect and SK.Session:CommitPreselect() or nil
+		if current then
+			footnote:SetText("Your choice: " .. current)
+		elseif #allowed == 0 then
 			footnote:SetText("You are not eligible to roll on this list.")
 		else
-			footnote:SetText("Pick once. This window closes after your choice.")
+			footnote:SetText("You can change this until the roll ends.")
 		end
 	end
-	frame.token = token
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	if not frame:IsShown() then
 		applyPopupLayout()
@@ -285,7 +236,16 @@ end
 
 SK.UI = SK.UI or {}
 function SK.UI.ShowRollPopup(reason)
+	if reason == "show" then
+		frame.dismissed = nil
+	end
 	refresh(reason or "start")
+end
+
+function SK.UI.ChooseRoll(choice)
+	frame.dismissed = nil
+	sendChoice(choice)
+	refresh("show")
 end
 
 SK.Events:On("SK_READY", applyPopupLayout)
@@ -306,8 +266,7 @@ frame:SetScript("OnUpdate", function()
 	if not live or time() > (live.endsAt or 0) then
 		frame:Hide()
 		current = nil
-		picked = nil
-		footnote:SetText("Pick once. This window closes after your choice.")
+		footnote:SetText("You can change this until the roll ends.")
 		return
 	end
 	local duration = live.duration or 15

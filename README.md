@@ -51,7 +51,9 @@ Export selects a Discord code block, including the ` ``` ` lines. Ctrl+C copies 
 
 Open Rolls with `/sk rolls`, the dropdown, or Alt-left click an item in loot, a bag, a chat link, or the minimap button. Select a Waiting item and press Start. One item is live at a time. Start uses the timer from Settings. Changing the timer does not change an item that is already live.
 
-Raiders with the addon get a popup for the choices their locked rolls allow. Anyone can say `bid` in chat, `/roll 100` for MS, or `/roll 99` for OS. A popup choice replaces chat from the same person. Chat does not announce list positions.
+When the master looter opens a corpse, items at or above the auto-add quality are added to Waiting and show up in Loot for the raid. `/sk loot` opens that window. Pick Bid, MS, OS, or Pass on each item, and change it any time until that roll ends. Nothing is rolled until the officer presses Start.
+
+Raiders with the addon get a popup for the choices their locked rolls allow. If you already picked on Loot, that choice is selected when the popup opens. Anyone can say `bid` in chat, `/roll 100` for MS, or `/roll 99` for OS. A popup choice replaces chat from the same person. Chat does not announce list positions.
 
 On a seeded list, one Bid beats every roll. The best stored position among bidders wins and spends that position. Bid drop, set in Settings, puts the winner in last place or immediately below the lowest other bidder. A sole bidder goes last. People set to hold keep their position.
 
