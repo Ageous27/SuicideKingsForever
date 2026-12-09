@@ -2552,6 +2552,29 @@ test("locking the raid pulls the raid name and class", function()
 	solo()
 end)
 
+test("auto roster text is the raid names and classes, one per line", function()
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	local previousNum = GetNumGroupMembers
+	local previousInfo = GetRaidRosterInfo
+	GetNumGroupMembers = function()
+		return 2
+	end
+	GetRaidRosterInfo = function(index)
+		if index == 1 then
+			return "Zed", nil, nil, nil, "Mage", "MAGE"
+		end
+		return "Ann", nil, nil, nil, "Warrior", "WARRIOR"
+	end
+	local text = SK.Roster:PasteText()
+	assert(text == "Ann\tWarrior\nZed\tMage", text)
+	GetNumGroupMembers = previousNum
+	GetRaidRosterInfo = previousInfo
+	solo()
+	assert(SK.Roster:PasteText() == "", "solo roster stays blank")
+end)
+
 if failed > 0 then
 	report(tostring(failed) .. " failed")
 	os.exit(1)

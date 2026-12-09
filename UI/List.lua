@@ -150,6 +150,8 @@ unlockBtn:Hide()
 local setupHold = {}
 local setupError = ""
 local setupTeam = nil
+local importedText = nil
+local notePaste
 
 local setup = CreateFrame("Frame", nil, frame.body)
 setup:SetPoint("TOPLEFT", 0, 0)
@@ -161,7 +163,7 @@ local setupIntro = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 setupIntro:SetPoint("TOPLEFT", 4, 0)
 setupIntro:SetPoint("TOPRIGHT", -4, 0)
 setupIntro:SetJustifyH("LEFT")
-setupIntro:SetText("Name this raid team, then paste the roster.")
+setupIntro:SetText("Name this raid team. Paste the roster, or click Auto roster.")
 
 local teamStep = setup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 teamStep:SetPoint("TOPLEFT", 4, -24)
@@ -205,7 +207,7 @@ rosterHelp:SetPoint("TOPRIGHT", -4, -106)
 rosterHelp:SetJustifyH("LEFT")
 rosterHelp:SetWordWrap(true)
 rosterHelp:SetHeight(28)
-rosterHelp:SetText("Paste one name per line. Position and class are optional. A first name fills in the last name and class from the raid. Tabs or commas both work. This lands on the first list.")
+rosterHelp:SetText("One name per line, or click Auto roster. Position and class are optional. Continue saves this on the first list.")
 
 local pasteBack = CreateFrame("Frame", nil, setup, "BackdropTemplate")
 pasteBack:SetPoint("TOPLEFT", 4, -136)
@@ -308,6 +310,9 @@ paste:SetScript("OnTextChanged", function(self)
 		lines = lines + 1
 	end
 	self:SetHeight(math.max(140, lines * 14 + 14))
+	if notePaste then
+		notePaste()
+	end
 end)
 pasteScroll:SetScript("OnMouseWheel", function(self, delta)
 	local maxScroll = math.max(0, paste:GetHeight() - self:GetHeight())
@@ -319,13 +324,19 @@ pasteBack:SetScript("OnMouseDown", function()
 end)
 pasteBack:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
 
-local importBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
-importBtn:SetSize(180, 22)
-importBtn:SetPoint("TOPLEFT", 4, -294)
-importBtn:SetText("Import onto Main")
+local autoBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
+autoBtn:SetSize(120, 22)
+autoBtn:SetPoint("TOPLEFT", 4, -294)
+autoBtn:SetText("Auto roster")
+
+local continueBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
+continueBtn:SetSize(120, 22)
+continueBtn:SetPoint("LEFT", autoBtn, "RIGHT", 8, 0)
+continueBtn:SetText("Continue")
+continueBtn:Hide()
 
 local setupStatus = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-setupStatus:SetPoint("LEFT", importBtn, "RIGHT", 12, 0)
+setupStatus:SetPoint("LEFT", continueBtn, "RIGHT", 12, 0)
 setupStatus:SetPoint("RIGHT", setup, "RIGHT", -4, 0)
 setupStatus:SetJustifyH("LEFT")
 setupStatus:SetHeight(32)
@@ -342,7 +353,7 @@ listHelp:SetJustifyH("LEFT")
 listHelp:SetJustifyV("TOP")
 listHelp:SetWordWrap(true)
 listHelp:SetHeight(28)
-listHelp:SetText("Import the roster first. A new list then starts with those names and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
+listHelp:SetText("Add list saves this roster, then starts a list with those names and blank positions. A list with no rules gets items no other list claims.")
 
 local listLine = setup:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 listLine:SetPoint("TOPLEFT", 4, -378)
@@ -363,12 +374,6 @@ local addListBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
 addListBtn:SetSize(90, 22)
 addListBtn:SetPoint("LEFT", listEdit, "RIGHT", 12, 0)
 addListBtn:SetText("Add list")
-
-local continueBtn = CreateFrame("Button", nil, setup, "UIPanelButtonTemplate")
-continueBtn:SetSize(120, 22)
-continueBtn:SetPoint("TOPLEFT", 4, -434)
-continueBtn:SetText("Continue")
-continueBtn:Hide()
 
 local ask = CreateFrame("Frame", "SKFSetupAsk", UIParent, "BackdropTemplate")
 ask:SetSize(320, 128)
@@ -429,12 +434,88 @@ local function fixedList()
 	return lists[1]
 end
 
+local function pasteHasName()
+	local text = paste:GetText() or ""
+	for line in string.gmatch(text .. "\n", "(.-)\n") do
+		local trimmed = SK.Trim(line)
+		if trimmed ~= "" and trimmed ~= "```" and not string.match(trimmed, "^```%w*$") and string.sub(trimmed, 1, 1) ~= "#" then
+			local lower = string.lower(trimmed)
+			local header = lower == "name" or lower == "position" or lower == "class"
+			header = header or string.match(lower, "^position[,\t;|]%s*name") ~= nil
+			header = header or string.match(lower, "^name[,\t;|]%s*class") ~= nil
+			if not header then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function needsImport()
+	if not pasteHasName() then
+		return false
+	end
+	if not teamHasCore() then
+		return true
+	end
+	return (paste:GetText() or "") ~= (importedText or "")
+end
+
+local function importPaste()
+	if SK.Session:TeamIsLocked() then
+		setupError = "The raid is locked."
+		return false
+	end
+	if SK.Session:Live() then
+		setupError = "An item is live."
+		return false
+	end
+	local rows, errors = SK.Rules.Placement.ParseCSV(paste:GetText())
+	if #errors > 0 then
+		setupError = table.concat(errors, " ")
+		return false
+	end
+	if #rows == 0 then
+		setupError = "Add at least one name."
+		return false
+	end
+	local normalized, err = SK.Rules.Placement.Normalize(rows)
+	if not normalized then
+		setupError = err or "That list could not be read."
+		return false
+	end
+	local first = fixedList()
+	if first then
+		local selErr = SK.Teams:SelectList(first.id)
+		if selErr then
+			setupError = selErr
+			return false
+		end
+	end
+	local teamId = SK.Teams:TeamId()
+	if teamId then
+		setupHold[teamId] = true
+	end
+	local replaceErr = SK.List:ReplaceCore(normalized)
+	if replaceErr then
+		if teamId then
+			setupHold[teamId] = nil
+		end
+		setupError = replaceErr
+		return false
+	end
+	importedText = paste:GetText() or ""
+	setupError = ""
+	return true
+end
+
 local function paintSetup(ready)
 	local blocked = SK.Session:TeamIsLocked() or SK.Session:Live()
 	local teamId = SK.Teams:TeamId()
 	if setupTeam ~= teamId then
 		setupTeam = teamId
 		setupError = ""
+		importedText = nil
 		if not teamEdit:HasFocus() then
 			teamEdit:SetText(SK.Teams:TeamName())
 		end
@@ -448,36 +529,45 @@ local function paintSetup(ready)
 	switchBtn:SetShown(#teams > 1)
 	local first = fixedList()
 	local firstName = first and first.name or "Main"
-	importBtn:SetText("Import onto " .. firstName)
+	local named = pasteHasName()
+	local pending = needsImport()
 	listLine:SetText("Current List: " .. SK.Teams:ListName())
-	addListBtn:SetEnabled(ready and not blocked)
-	continueBtn:SetShown(ready)
-	importBtn:SetEnabled(not blocked)
+	addListBtn:SetEnabled((named or ready) and not blocked)
+	continueBtn:SetShown(named or ready)
 	renameBtn:SetEnabled(not SK.Session:TeamIsLocked())
 	newTeamBtn:SetEnabled(not SK.Session:Live())
 	if ready then
 		setupIntro:SetText("Add a list if weapons or trinkets need their own order. Continue when you are done.")
 		listHelp:SetText("A new list starts with this roster and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
 	else
-		setupIntro:SetText("Name this raid team, then paste the roster.")
-		listHelp:SetText("Import the roster first. A new list then starts with those names and blank positions. A list with no rules gets items no other list claims. Slot rules are in Settings.")
+		setupIntro:SetText("Name this raid team. Paste the roster, or click Auto roster.")
+		listHelp:SetText("Add list saves this roster, then starts a list with those names and blank positions. A list with no rules gets items no other list claims.")
 	end
 	if setupError ~= "" then
 		setupStatus:SetTextColor(1, 0.3, 0.3)
 		setupStatus:SetText(setupError)
-	elseif ready then
-		local count = #SK.List:Core()
-		setupStatus:SetTextColor(1, 0.82, 0)
-		setupStatus:SetText(count .. " names on " .. firstName .. ".")
 	elseif blocked and SK.Session:Live() then
 		setupStatus:SetTextColor(1, 0.3, 0.3)
 		setupStatus:SetText("An item is live.")
 	elseif blocked then
 		setupStatus:SetTextColor(1, 0.3, 0.3)
 		setupStatus:SetText("The raid is locked.")
+	elseif pending then
+		setupStatus:SetTextColor(1, 0.82, 0)
+		setupStatus:SetText("Continue saves this roster.")
+	elseif ready then
+		local count = #SK.List:Core()
+		setupStatus:SetTextColor(1, 0.82, 0)
+		setupStatus:SetText(count .. " names on " .. firstName .. ".")
 	else
 		setupStatus:SetText("")
 	end
+end
+
+notePaste = function()
+	setupError = ""
+	local teamId = SK.Teams and SK.Teams:TeamId()
+	paintSetup(teamId and setupHold[teamId] and true or false)
 end
 
 local function showSetup(ready)
@@ -553,62 +643,27 @@ switchBtn:SetScript("OnClick", function(self)
 	SK.UI:Pick(self, rows)
 end)
 
-importBtn:SetScript("OnClick", function()
-	if SK.Session:TeamIsLocked() then
-		setupError = "The raid is locked."
-		refresh()
-		return
-	end
-	if SK.Session:Live() then
-		setupError = "An item is live."
-		refresh()
-		return
-	end
-	local rows, errors = SK.Rules.Placement.ParseCSV(paste:GetText())
-	if #errors > 0 then
-		setupError = table.concat(errors, " ")
-		refresh()
-		return
-	end
-	if #rows == 0 then
-		setupError = "Paste a list first."
-		refresh()
-		return
-	end
-	local normalized, err = SK.Rules.Placement.Normalize(rows)
-	if not normalized then
-		setupError = err or "That list could not be read."
-		refresh()
-		return
-	end
-	local first = fixedList()
-	if first then
-		local selErr = SK.Teams:SelectList(first.id)
-		if selErr then
-			setupError = selErr
-			refresh()
-			return
-		end
-	end
-	local teamId = SK.Teams:TeamId()
-	if teamId then
-		setupHold[teamId] = true
-	end
-	local replaceErr = SK.List:ReplaceCore(normalized)
-	if replaceErr then
-		if teamId then
-			setupHold[teamId] = nil
-		end
-		setupError = replaceErr
+autoBtn:SetScript("OnClick", function()
+	local text = SK.Roster and SK.Roster.PasteText and SK.Roster:PasteText() or ""
+	if text == "" then
+		setupError = "No one is in the group."
 		refresh()
 		return
 	end
 	setupError = ""
+	paste:SetText(text)
+	pasteScroll:SetVerticalScroll(0)
 	paste:ClearFocus()
 	refresh()
 end)
 
 addListBtn:SetScript("OnClick", function()
+	if needsImport() then
+		if not importPaste() then
+			refresh()
+			return
+		end
+	end
 	local err = SK.Teams:AddList(listEdit:GetText())
 	if err then
 		setupError = err
@@ -625,6 +680,16 @@ listEdit:SetScript("OnEnterPressed", function(self)
 end)
 
 continueBtn:SetScript("OnClick", function()
+	if needsImport() then
+		if not importPaste() then
+			refresh()
+			return
+		end
+	elseif not teamHasCore() then
+		setupError = "Add at least one name."
+		refresh()
+		return
+	end
 	local first = fixedList()
 	if first then
 		SK.Teams:SelectList(first.id)

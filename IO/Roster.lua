@@ -57,6 +57,34 @@ function SK.Roster:Resolve(name)
 	return nil, nil, nil
 end
 
+function SK.Roster:PasteText()
+	local members = {}
+	if IsInRaid and IsInRaid() then
+		members = self:RaidMembers()
+	else
+		local found = self:Members()
+		for _, member in pairs(found) do
+			table.insert(members, member)
+		end
+		table.sort(members, function(a, b)
+			return (a.name or "") < (b.name or "")
+		end)
+	end
+	local lines = {}
+	for i = 1, #members do
+		local member = members[i]
+		local name = member.name or ""
+		if name ~= "" then
+			if member.class and member.class ~= "" then
+				table.insert(lines, name .. "\t" .. member.class)
+			else
+				table.insert(lines, name)
+			end
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
 function SK.Roster:RaidMembers()
 	local list = {}
 	if not IsInRaid or not IsInRaid() or not GetRaidRosterInfo or not GetNumGroupMembers then
