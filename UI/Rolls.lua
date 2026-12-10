@@ -186,7 +186,7 @@ local ROLL_COLS = {
 	{ field = "response", text = "Response", x = 102, w = 62 },
 	{ field = "roll", text = "Roll", x = 166, w = 28 },
 	{ field = "pos", text = "Pos", x = 196, w = 26 },
-	{ field = "result", text = "Result", x = 224, w = 96 },
+	{ field = "result", text = "Result", x = 224, w = 120 },
 }
 
 local headerRow = CreateFrame("Frame", nil, right)
@@ -405,7 +405,7 @@ local function responseButton(index)
 		return button
 	end
 	button = CreateFrame("Button", nil, liveContent)
-	button:SetSize(320, 18)
+	button:SetSize(360, 18)
 	button:SetPoint("TOPLEFT", 0, -((index - 1) * 18))
 	button.bg = button:CreateTexture(nil, "BACKGROUND")
 	button.bg:SetAllPoints()
@@ -441,43 +441,6 @@ local function hideFrom(store, index)
 	for i = index, #store do
 		store[i]:Hide()
 	end
-end
-
-local function resultText(row, winner)
-	if row.noRoll then
-		return "No Roll"
-	end
-	if row.late then
-		return "LATE"
-	end
-	if row.duplicate or row.choice == "Duplicate" then
-		return ""
-	end
-	if row.choice == "Pass" then
-		return "Pass"
-	end
-	if not winner then
-		return ""
-	end
-	if row.name == winner.name then
-		if row.choice == "Bid" then
-			return "Best bid"
-		end
-		return "Wins"
-	end
-	if winner.choice == "Bid" and row.choice == "Bid" then
-		return "Outbid"
-	end
-	if winner.choice == "Bid" then
-		return "Bid beats " .. row.choice
-	end
-	if winner.choice == "MS" and row.choice == "OS" then
-		return "Lower tier"
-	end
-	if row.choice == winner.choice then
-		return "Lower roll"
-	end
-	return ""
 end
 
 local refresh
@@ -1115,7 +1078,7 @@ function refresh()
 			else
 			button.roll:SetText(row.roll and tostring(row.roll) or "-")
 			button.pos:SetText(row.position and tostring(row.position) or "-")
-			button.result:SetText(resultText(row, chosen))
+			button.result:SetText(SK.Session:ResultLabel(row, decision and decision.winner))
 			if row.late then
 				button.response:SetTextColor(1, 0.2, 0.2)
 				button.roll:SetTextColor(1, 0.2, 0.2)
@@ -1138,7 +1101,7 @@ function refresh()
 			end
 		end
 		hideFrom(liveButtons, #rows + 1)
-		liveContent:SetWidth(320)
+		liveContent:SetWidth(360)
 		liveContent:SetHeight(math.max(18, #rows * 18))
 		local many = SK.Teams and #SK.Teams:Lists() > 1
 		local listLabel = many and live.listName or ""

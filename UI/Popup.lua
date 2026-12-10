@@ -314,6 +314,28 @@ close:HookScript("OnClick", function()
 	frame.dismissed = frame.token
 end)
 
+local function paintTimerLine(remain, duration)
+	local line = frame.timerLine
+	if not line then
+		return
+	end
+	local total = tonumber(duration) or 15
+	if total < 1 then
+		total = 15
+	end
+	local left = tonumber(remain) or 0
+	if left < 0 then
+		left = 0
+	elseif left > total then
+		left = total
+	end
+	local full = (frame:GetWidth() or 300) - 16
+	if full < 8 then
+		full = 8
+	end
+	line:SetWidth(math.max(1, math.floor(full * left / total + 0.5)))
+end
+
 local function refresh(reason)
 	if SK.Gargul and SK.Gargul:UseGargul() then
 		frame:Hide()
@@ -360,6 +382,14 @@ local function refresh(reason)
 		sendChoice(preset)
 	end
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
+	local rolls = _G.SKFrolls
+	local level = 200
+	if rolls and rolls.GetFrameLevel then
+		level = (rolls:GetFrameLevel() or 1) + 50
+	end
+	if frame.SetFrameLevel then
+		frame:SetFrameLevel(level)
+	end
 	if not frame:IsShown() then
 		applyPopupLayout()
 		frame:Show()
@@ -383,6 +413,7 @@ local function refresh(reason)
 	bar:SetMinMaxValues(0, duration)
 	bar:SetValue(math.min(duration, remain))
 	barText:SetText(math.ceil(remain) .. "s")
+	paintTimerLine(remain, duration)
 	local shown = {}
 	for i = 1, #allowed do
 		shown[allowed[i]] = true
@@ -505,6 +536,7 @@ frame:SetScript("OnUpdate", function()
 	bar:SetMinMaxValues(0, math.max(1, duration))
 	bar:SetValue(math.min(duration, remain))
 	barText:SetText(math.ceil(remain) .. "s")
+	paintTimerLine(remain, duration)
 	if modernOn() and frame.seconds then
 		frame.seconds:SetText(math.ceil(remain) .. "s")
 	end
@@ -627,8 +659,8 @@ local function applyPopupChrome()
 		name:SetHeight(16)
 		frame.modernName = name
 		local lead = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		lead:SetPoint("BOTTOMLEFT", 8, 30)
-		lead:SetPoint("BOTTOMRIGHT", -8, 30)
+		lead:SetPoint("BOTTOMLEFT", 8, 6)
+		lead:SetPoint("BOTTOMRIGHT", -8, 6)
 		lead:SetJustifyH("LEFT")
 		lead:SetTextColor(0.93, 0.93, 0.95)
 		frame.modernLead = lead

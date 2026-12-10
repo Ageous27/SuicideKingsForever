@@ -5,7 +5,7 @@ function SK.Secret(value)
 end
 
 SK.TITLE = "Suicide Kings Forever"
-SK.VERSION = "0.9.0"
+SK.VERSION = "0.9.1"
 SK.PREFIX = "SKF1"
 
 SK.CLASSES = {

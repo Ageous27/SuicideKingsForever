@@ -618,9 +618,23 @@ cancelForm:SetSize(70, 22)
 cancelForm:SetPoint("LEFT", commit, "RIGHT", 6, 0)
 cancelForm:SetText("Cancel")
 
+local function placeNotice()
+	notice:ClearAllPoints()
+	if modernOn() then
+		notice:SetPoint("TOPLEFT", 8, -40)
+		notice:SetPoint("TOPRIGHT", -8, -40)
+		notice:SetHeight(32)
+	else
+		notice:SetPoint("TOPLEFT", summary, "BOTTOMLEFT", 0, -4)
+		notice:SetPoint("TOPRIGHT", summary, "BOTTOMRIGHT", 0, -4)
+		notice:SetHeight(28)
+	end
+end
+
 local function placeScroll(formOpen)
+	placeNotice()
 	scroll:ClearAllPoints()
-	scroll:SetPoint("TOPLEFT", 0, modernOn() and -40 or -66)
+	scroll:SetPoint("TOPLEFT", 0, modernOn() and -76 or -66)
 	if modernOn() then
 		scroll:SetPoint("BOTTOMRIGHT", -8, formOpen and 56 or 28)
 	else
@@ -913,7 +927,8 @@ paint = function()
 	if not editable then
 		hideForm()
 		scroll:ClearAllPoints()
-		scroll:SetPoint("TOPLEFT", 0, modernOn() and -40 or -66)
+		placeNotice()
+		scroll:SetPoint("TOPLEFT", 0, modernOn() and -76 or -66)
 		scroll:SetPoint("BOTTOMRIGHT", -8, officer and 28 or 4)
 	else
 		placeScroll(insertOpen or addOpen)

@@ -1007,6 +1007,8 @@ opacitySlider:SetScript("OnValueChanged", function(self, value)
 	SK.UI:ApplyOpacity()
 end)
 
+local numberBusy
+
 function refresh()
 	local settings = SK.Settings:Get()
 	holdOpacity = true
@@ -1018,8 +1020,20 @@ function refresh()
 		awayBox:SetText(tostring(settings.awayMinutes or 10))
 	end
 	awayBox:SetEnabled(officer)
-	timerBox:SetText(tostring(settings.timer or 15))
-	countBox:SetText(tostring(settings.countdown or 5))
+	local timer = settings.timer
+	if timer == nil then
+		timer = 15
+	end
+	local countdown = settings.countdown
+	if countdown == nil then
+		countdown = 5
+	end
+	if not numberBusy(timerBox) then
+		timerBox:SetText(tostring(timer))
+	end
+	if not numberBusy(countBox) then
+		countBox:SetText(tostring(countdown))
+	end
 	timerBox:SetEnabled(officer)
 	countBox:SetEnabled(officer)
 	local enchanter = settings.disenchanter
@@ -1210,14 +1224,57 @@ function refresh()
 	end
 end
 
-timerBox:SetScript("OnEnterPressed", function(self)
-	SK.Settings:SetTimer(self:GetText())
-	self:ClearFocus()
-end)
-countBox:SetScript("OnEnterPressed", function(self)
-	SK.Settings:SetCountdown(self:GetText())
-	self:ClearFocus()
-end)
+function numberBusy(box)
+	if box:HasFocus() then
+		return true
+	end
+	local mirror = box.skfMirror
+	return mirror and mirror.HasFocus and mirror:HasFocus() and true or false
+end
+
+local function saveTimer(box)
+	SK.Settings:SetTimer(box:GetText())
+end
+
+local function saveCountdown(box)
+	SK.Settings:SetCountdown(box:GetText())
+end
+
+local function bindNumber(box, save)
+	box:SetScript("OnEnterPressed", function(self)
+		save(self)
+		self:ClearFocus()
+	end)
+	box:SetScript("OnEditFocusLost", function(self)
+		save(self)
+	end)
+	local mirror = box.skfMirror
+	if not mirror or mirror.skfNumber then
+		return
+	end
+	mirror.skfNumber = true
+	if mirror.SetNumeric then
+		mirror:SetNumeric(true)
+	end
+	if box.GetMaxLetters and mirror.SetMaxLetters then
+		local max = box:GetMaxLetters()
+		if type(max) == "number" and max > 0 then
+			mirror:SetMaxLetters(max)
+		end
+	end
+	mirror:SetScript("OnEnterPressed", function(self)
+		box:SetText(self:GetText() or "")
+		save(box)
+		self:ClearFocus()
+	end)
+	mirror:SetScript("OnEditFocusLost", function(self)
+		box:SetText(self:GetText() or "")
+		save(box)
+	end)
+end
+
+bindNumber(timerBox, saveTimer)
+bindNumber(countBox, saveCountdown)
 awayBox:SetScript("OnEnterPressed", function(self)
 	SK.Settings:SetAwayMinutes(self:GetText())
 	self:ClearFocus()
@@ -1547,9 +1604,14 @@ local function applySettings()
 	pin(timerLabel, raid, 10, y)
 	timerLabel:SetText("Timer")
 	pin(timerBox, raid, 70, y + 2)
-	pin(countLabel, raid, 150, y)
+	pin(countLabel, raid, 148, y)
 	countLabel:SetText("Count")
-	pin(countBox, raid, 210, y + 2)
+	if countLabel.skfMirror and countLabel.skfMirror.SetWidth then
+		countLabel.skfMirror:SetWidth(72)
+	end
+	pin(countBox, raid, 228, y + 2)
+	bindNumber(timerBox, saveTimer)
+	bindNumber(countBox, saveCountdown)
 	y = y - 28
 	pin(note, raid, 10, y)
 	note:SetWidth(460)

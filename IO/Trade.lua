@@ -586,7 +586,16 @@ function SK.Trade:StillOnCorpse(entry)
 end
 
 function SK.Trade:WinnerHolds(entry, winner)
-	if not sameName(winner, UnitName and UnitName("player") or "") then
+	local mine = ""
+	if UnitName then
+		local name, second = UnitName("player")
+		if SK.PersonName then
+			mine = SK.PersonName(name, second)
+		elseif type(name) == "string" then
+			mine = name
+		end
+	end
+	if not sameName(winner, mine) then
 		return false
 	end
 	if not self:InBags(entry) then

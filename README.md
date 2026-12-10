@@ -8,8 +8,8 @@ Suicide Kings Forever is a WoW Forever loot addon that keeps multiple Suicide Ki
 - A loot window for pending and awarded items
 - A roll timer, a raider popup, and chat rolls without the addon
 - List behavior for a winning Bid, MS, or OS
-- Unseeded bids `/roll 100`; the highest roll wins
-- Visible `/roll 100` bids and plus counts when a pug is in the raid
+- The smallest bid beats MS and OS. Inside a tier, unseeded beats seeded
+- A pug or Pug/fill starts a roll contest. A position bid rolls 1-100 against pug MS
 - Award by master loot or trade
 - Disenchant to an assigned disenchanter
 - Award history and Discord export
@@ -98,9 +98,9 @@ Raiders with the addon get a popup for the choices their locked rolls allow. The
 
 A chat bid or addon roll is recorded for the person who sent it. Naming someone else in the line does not give that person the roll. A position written in chat is not applied.
 
-On a seeded list, one Bid beats every roll. The best stored position among bidders wins and spends that position. While seeding, a bid that already has a position beats an unseeded bid. List Behavior, set in Settings, decides where a winning Bid, MS, or OS moves. People set to hold keep their position.
+The smallest bid position wins, and a bid beats MS and OS. If nobody bid, the highest MS roll wins and beats OS. If nobody bid and nobody rolled MS, the highest OS roll wins. Inside one tier, an unseeded roll beats a seeded roll, even with a worse number. Unseeded means a core raider with no list position. After that, the number decides: smallest bid position, highest MS roll, highest OS roll. List Behavior, set in Settings, decides where a winning Bid, MS, or OS moves. People set to hold keep their position.
 
-Unseeded players may Bid. An unseeded Bid rolls `/roll 100`, and the highest of those rolls wins. A tie says `Tie: ..., Re-roll.` and those people roll again. After three tied re-rolls, the officer picks the winner. An unseeded win inserts the winner at the bottom.
+A tie on the winning number says `Tie: ..., Re-roll.` and those people roll again. After three tied re-rolls, the officer picks the winner. An unseeded win inserts the winner at the bottom.
 
 When the roll closes, raid chat names the same winner the Rolls window shows, such as `Winner: Garth, Bid position 1.`
 
@@ -125,9 +125,9 @@ A holder stays put. Defaults are Bid = Last Place, MS = No Change, and OS = No C
 
 ### Pugs
 
-When a pug is in the raid, every bid and every main spec is a `/roll 100` so the pug can see the numbers, and off spec stays `/roll 99`. A chat bid while a pug is in the raid also rolls `/roll 100`. A bid is the word Bid in chat. If the pug rolls the highest 100, the pug wins the item and gains one plus. If a core raider rolls highest, or wins a tie in a roll-off against the pug, Suicide Kings chooses which core raider gets it, and that raider also gains a plus. A pug who already has a plus sits out while anyone at plus zero, or any core bid or main spec, is on the item. The core winner still gains a plus even when the pug does not roll, and every plus count clears at the end of the raid.
+When a pug or a raider set to Pug/fill is in the raid, a high-roll contest runs before Suicide Kings. A position bid still rolls 1-100, and that roll is compared to pug MS. The higher roll wins. A plus-zero pug does not win while a position bid's roll is still missing. A pug cannot bid. Off spec stays `/roll 99` and stays out of that contest. If the pug rolls highest, the pug wins the item and gains one plus. If a core raider rolls highest, or wins a tie in a roll-off against the pug, Suicide Kings chooses which core raider gets it, and that raider also gains a plus. A pug who already has a plus sits out while anyone at plus zero, or any core bid or main spec, is on the item. Plus counts clear at the end of the raid.
 
-A true pug does not join the list. A core raider whose status was set to Pug/fill stays a core raider, and their presence still turns this mode on.
+A true pug does not join the list. A core raider set to Pug/fill stays a core raider and enters the same pug roll contest.
 
 ### History
 

@@ -15,11 +15,11 @@ function SK.Rules.Priority.Choices(row, seeding, locked)
 	if not row then
 		return {}
 	end
+	if row.pug or row.status == "Pug/fill" then
+		return { "MS", "OS", "Pass" }
+	end
 	if locked and row.rolls then
 		return SK.Rules.Reconcile.Choices(row.rolls, row, seeding)
-	end
-	if row.pug then
-		return { "MS", "OS", "Pass" }
 	end
 	local status = row.status
 	if status == "Bench" or status == "Absent" or status == "No-call/no-show" then
@@ -35,27 +35,26 @@ function SK.Rules.Priority.Allows(choices, choice)
 	return allows(choices, choice)
 end
 
-local function byBid(a, b)
-	if a.unseeded ~= b.unseeded then
-		return not a.unseeded
-	end
-	if a.unseeded and b.unseeded then
-		return (a.roll or 0) > (b.roll or 0)
-	end
-	return (a.position or 9999) < (b.position or 9999)
+local function sameSeed(a, b)
+	return (a.unseeded and true or false) == (b.unseeded and true or false)
 end
 
-local function positionedBids(list)
-	local count = 0
-	for i = 1, #list do
-		if list[i].position and not list[i].unseeded then
-			count = count + 1
-		end
+local function byBid(a, b)
+	if not sameSeed(a, b) then
+		return a.unseeded and true or false
 	end
-	return count
+	local aPos = a.position
+	local bPos = b.position
+	if aPos and bPos and aPos ~= bPos then
+		return aPos < bPos
+	end
+	return (a.roll or 0) > (b.roll or 0)
 end
 
 local function byRoll(a, b)
+	if not sameSeed(a, b) then
+		return a.unseeded and true or false
+	end
 	local ar = a.roll or 0
 	local br = b.roll or 0
 	if ar ~= br then
@@ -69,11 +68,13 @@ local function pickRolls(list)
 		return nil, nil
 	end
 	table.sort(list, byRoll)
-	local top = list[1].roll or 0
+	local top = list[1]
+	local topRoll = top.roll or 0
 	local tied = {}
 	for i = 1, #list do
-		if (list[i].roll or 0) == top then
-			table.insert(tied, list[i])
+		local row = list[i]
+		if sameSeed(row, top) and (row.roll or 0) == topRoll then
+			table.insert(tied, row)
 		end
 	end
 	if #tied == 1 then
@@ -146,6 +147,9 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	table.sort(os, byRoll)
 	local showBids, showMs, showOs, showPasses, showDuplicates = bids, ms, os, passes, duplicates
 
+	local function contestPug(row)
+		return row.pug or row.status == "Pug/fill"
+	end
 	local winner
 	local tie
 	local ordered = {}
@@ -166,7 +170,7 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 		local coreUnseededMs = {}
 		local coreUnseededOs = {}
 		for i = 1, #ms do
-			if ms[i].pug then
+			if contestPug(ms[i]) then
 				table.insert(pugMs, ms[i])
 			else
 				table.insert(coreMs, ms[i])
@@ -176,7 +180,7 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 			end
 		end
 		for i = 1, #os do
-			if not os[i].pug then
+			if not contestPug(os[i]) then
 				table.insert(coreOs, os[i])
 				if os[i].unseeded then
 					table.insert(coreUnseededOs, os[i])
@@ -184,7 +188,7 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 			end
 		end
 		for i = 1, #bids do
-			if not bids[i].pug then
+			if not contestPug(bids[i]) then
 				table.insert(coreBids, bids[i])
 				if bids[i].unseeded then
 					table.insert(coreUnseededBids, bids[i])
@@ -200,20 +204,28 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 				end
 			end
 			local blocked = plus0 or #coreBids > 0 or #coreMs > 0
-			local eligible = {}
-			for i = 1, #coreMs do
-				if coreMs[i].roll then
-					table.insert(eligible, coreMs[i])
-				end
-			end
+			local pendingPositionBid = false
 			for i = 1, #coreBids do
-				if coreBids[i].roll then
-					table.insert(eligible, coreBids[i])
+				if coreBids[i].position and not coreBids[i].roll then
+					pendingPositionBid = true
 				end
 			end
-			for i = 1, #pugMs do
-				if pugMs[i].roll and (plusCount(pugMs[i]) < 1 or not blocked) then
-					table.insert(eligible, pugMs[i])
+			local eligible = {}
+			if not pendingPositionBid then
+				for i = 1, #coreMs do
+					if coreMs[i].roll then
+						table.insert(eligible, coreMs[i])
+					end
+				end
+				for i = 1, #coreBids do
+					if coreBids[i].roll then
+						table.insert(eligible, coreBids[i])
+					end
+				end
+				for i = 1, #pugMs do
+					if pugMs[i].roll and (plusCount(pugMs[i]) < 1 or not blocked) then
+						table.insert(eligible, pugMs[i])
+					end
 				end
 			end
 			local pugWon = false
@@ -231,7 +243,7 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 				for i = 1, #eligible do
 					if (eligible[i].roll or 0) == top then
 						table.insert(tied, eligible[i])
-						if tied[#tied].pug then
+						if contestPug(tied[#tied]) then
 							pugTied = true
 						else
 							coreTied = true
@@ -261,17 +273,6 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	end
 	if contestHandled and (winner or tie) then
 		winner = winner
-	elseif seeding and not rolloff and positionedBids(bids) == 0 and (#unseededBids + #unseededMs) > 0 then
-		local pool = unseededMs
-		local tier = "MS"
-		if #unseededBids > 0 then
-			pool = unseededBids
-			tier = "Bid"
-		end
-		winner, tie = pickRolls(pool)
-		if tie then
-			tie = { tier = tier, names = tie }
-		end
 	elseif #bids > 0 then
 		local topRoll = bids[1].roll or 0
 		local tiedBids = nil

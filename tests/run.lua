@@ -311,6 +311,13 @@ test("a tied OS starts a re-roll and a lower roll stays out", function()
 		{ name = "Taught Rootbloom", choice = "OS", roll = 63 },
 		{ name = "Kadd Feral", choice = "OS", roll = 41 },
 	}, true, nil)
+	assert(decision.winner and decision.winner.name == "Thefahnz Dafahnz", decision.winner and decision.winner.name)
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Ageous Stabstrong", choice = "OS", roll = 75, position = 4 },
+		{ name = "Dizzy Ishungry", choice = "OS", roll = 75, position = 5 },
+		{ name = "Taught Rootbloom", choice = "OS", roll = 63 },
+		{ name = "Kadd Feral", choice = "OS", roll = 41 },
+	}, true, nil)
 	assert(not decision.winner, decision.winner and decision.winner.name)
 	assert(decision.tie and decision.tie.tier == "OS", decision.tie and decision.tie.tier)
 	local tied = {}
@@ -318,7 +325,7 @@ test("a tied OS starts a re-roll and a lower roll stays out", function()
 		tied[decision.tie.names[i].name] = true
 	end
 	assert(tied["Ageous Stabstrong"] and tied["Dizzy Ishungry"], "the 75s were not both in the re-roll")
-	assert(not tied["Thefahnz Dafahnz"], "the 64 joined the re-roll")
+	assert(not tied["Taught Rootbloom"], "the 63 joined the re-roll")
 	local session = SK.Saved:Session()
 	session.live = {
 		state = "open",
@@ -329,7 +336,6 @@ test("a tied OS starts a re-roll and a lower roll stays out", function()
 		responses = {
 			{ name = "Ageous Stabstrong", choice = "OS", roll = 75, position = 4 },
 			{ name = "Dizzy Ishungry", choice = "OS", roll = 75, position = 5 },
-			{ name = "Thefahnz Dafahnz", choice = "OS", roll = 64, unseeded = true },
 			{ name = "Taught Rootbloom", choice = "OS", roll = 63 },
 			{ name = "Kadd Feral", choice = "OS", roll = 41 },
 		},
@@ -350,26 +356,47 @@ test("a tied OS starts a re-roll and a lower roll stays out", function()
 	session.live = nil
 end)
 
-test("an unseeded MS beats a placed MS while seeding", function()
-	local decision = SK.Rules.Priority.Decide({
+test("an unseeded roll beats a seeded roll of the same tier", function()
+	local bid = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", roll = 4, unseeded = true },
+		{ name = "Bob", choice = "Bid", position = 1 },
+		{ name = "Cal", choice = "MS", roll = 100, position = 2 },
+	}, true, nil)
+	assert(bid.winner.name == "Ann", bid.winner and bid.winner.name)
+	local names = {}
+	for i = 1, #bid.ordered do
+		names[i] = bid.ordered[i].name
+	end
+	assert(table.concat(names, ",") == "Ann,Bob,Cal", table.concat(names, ","))
+	local ms = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "MS", roll = 1, unseeded = true },
 		{ name = "Bob", choice = "MS", roll = 100, position = 1 },
-	}, true, nil)
-	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
+	}, false, nil)
+	assert(ms.winner.name == "Ann", ms.winner and ms.winner.name)
+	local os = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 2, unseeded = true },
+		{ name = "Bob", choice = "OS", roll = 99, position = 1 },
+	}, false, nil)
+	assert(os.winner.name == "Ann", os.winner and os.winner.name)
+	local seededBids = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", position = 4 },
+		{ name = "Bob", choice = "Bid", position = 1 },
+	}, false, nil)
+	assert(seededBids.winner.name == "Bob", seededBids.winner and seededBids.winner.name)
 end)
 
-test("a seeded bid beats an unseeded bid and an unseeded roll while seeding", function()
+test("an unseeded bid beats a seeded bid and a seeded bid still beats MS", function()
 	local decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "Bid", roll = 4, unseeded = true },
 		{ name = "Bob", choice = "Bid", position = 1 },
 		{ name = "Cal", choice = "MS", roll = 100, position = 2 },
 	}, true, nil)
-	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
+	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
 	local names = {}
 	for i = 1, #decision.ordered do
 		names[i] = decision.ordered[i].name
 	end
-	assert(table.concat(names, ",") == "Bob,Ann,Cal", table.concat(names, ","))
+	assert(table.concat(names, ",") == "Ann,Bob,Cal", table.concat(names, ","))
 	decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "MS", roll = 100, unseeded = true },
 		{ name = "Bob", choice = "Bid", position = 4 },
@@ -378,13 +405,44 @@ test("a seeded bid beats an unseeded bid and an unseeded roll while seeding", fu
 	assert(decision.winner.choice == "Bid")
 end)
 
+test("a bid beats MS, a bid beats OS, the highest MS beats OS, and the highest OS wins alone", function()
+	local bidMs = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", position = 3 },
+		{ name = "Bob", choice = "MS", roll = 100, position = 1 },
+	}, false, nil)
+	assert(bidMs.winner.name == "Ann", bidMs.winner and bidMs.winner.name)
+	assert(SK.Session:ResultLabel(bidMs.winner, bidMs.winner) == "Wins - Best Bid")
+	assert(SK.Session:ResultLabel(bidMs.ordered[2], bidMs.winner) == "Bid beats MS")
+	local bidOs = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 100 },
+		{ name = "Bob", choice = "Bid", position = 8 },
+	}, false, nil)
+	assert(bidOs.winner.name == "Bob", bidOs.winner and bidOs.winner.name)
+	assert(SK.Session:ResultLabel(bidOs.ordered[2], bidOs.winner) == "Bid beats OS")
+	local msOs = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 99, position = 1 },
+		{ name = "Bob", choice = "MS", roll = 4, position = 9 },
+	}, false, nil)
+	assert(msOs.winner.name == "Bob", msOs.winner and msOs.winner.name)
+	assert(msOs.winner.choice == "MS")
+	assert(SK.Session:ResultLabel(msOs.winner, msOs.winner) == "Wins - Best MS")
+	local osOnly = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 12 },
+		{ name = "Bob", choice = "OS", roll = 88 },
+		{ name = "Cal", choice = "Pass" },
+	}, false, nil)
+	assert(osOnly.winner.name == "Bob", osOnly.winner and osOnly.winner.name)
+	assert(SK.Session:ResultLabel(osOnly.winner, osOnly.winner) == "Wins - Best OS")
+	assert(SK.Session:ResultLabel(osOnly.ordered[2], osOnly.winner) == "Lower roll")
+end)
+
 test("the highest unseeded bid roll wins and a tie becomes a roll-off", function()
 	local decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "Bid", roll = 12, unseeded = true },
 		{ name = "Bob", choice = "Bid", roll = 80, unseeded = true },
 		{ name = "Cal", choice = "Bid", roll = 90, position = 1 },
 	}, true, nil)
-	assert(decision.winner.name == "Cal", decision.winner and decision.winner.name)
+	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
 	decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "Bid", roll = 12, unseeded = true },
 		{ name = "Bob", choice = "Bid", roll = 80, unseeded = true },
@@ -1027,15 +1085,66 @@ test("chat names the same winner as the rolls window", function()
 		},
 	}
 	SK.Session:CloseTimer()
-	assert(said[#said] == "Tie: Ageous Stabstrong, Dizzy Ishungry, OS, roll 75. Re-roll. 15 seconds.", tostring(said[#said]))
-	assert(SK.Session:Chosen() == nil, SK.Session:Chosen() and SK.Session:Chosen().name)
-	SK.Session:Respond("Ageous Stabstrong", "OS", 20, "roll")
-	SK.Session:Respond("Dizzy Ishungry", "OS", 40, "roll")
-	assert(said[#said - 1] == "Re-roll: Ageous Stabstrong, OS, roll 20.", tostring(said[#said - 1]))
-	assert(said[#said] == "Re-roll: Dizzy Ishungry, OS, roll 40.", tostring(said[#said]))
-	SK.Session:CloseTimer()
-	assertChatMatchesWindow(said, "Dizzy Ishungry", 40)
+	assert(said[#said] == "Winner: Thefahnz Dafahnz, OS, roll 64.", tostring(said[#said]))
+	assertChatMatchesWindow(said, "Thefahnz Dafahnz", 64)
 	assert(#said > before)
+	session.live = nil
+end)
+
+test("selecting a row does not change the result column", function()
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	local session = SK.Saved:Session()
+	session.live = {
+		state = "open",
+		name = "Rootbloom",
+		endsAt = time() + 10,
+		duration = 15,
+		seeding = false,
+		responses = {
+			{ name = "Taught Rootbloom", choice = "Bid", position = 2 },
+			{ name = "Ageous Stabstrong", choice = "MS", roll = 76, position = 1 },
+		},
+	}
+	session.live.override = "Ageous Stabstrong"
+	assert(SK.Session:LeadingLine() == "Winning: Taught Rootbloom, Bid", SK.Session:LeadingLine())
+	assert(SK.Session:RulesWinner().name == "Taught Rootbloom", SK.Session:RulesWinner().name)
+	local view = SK.Session:LeaderView()
+	assert(view and view.name == "Taught Rootbloom", view and view.name)
+	assert(SK.Session:Chosen().name == "Ageous Stabstrong", SK.Session:Chosen().name)
+	session.live.override = nil
+	SK.Session:CloseTimer()
+	local chatName = chatWinnerName(said[#said])
+	local function labels()
+		local chosen, decision = SK.Session:Chosen()
+		local winner = decision and decision.winner
+		local taught, ageous
+		for i = 1, #decision.ordered do
+			local row = decision.ordered[i]
+			local text = SK.Session:ResultLabel(row, winner)
+			if row.name == "Taught Rootbloom" then
+				taught = text
+			elseif row.name == "Ageous Stabstrong" then
+				ageous = text
+			end
+		end
+		return chosen, winner, taught, ageous
+	end
+	local chosen, winner, taught, ageous = labels()
+	assert(chatName == "Taught Rootbloom", tostring(said[#said]))
+	assert(winner and winner.name == chatName, winner and winner.name)
+	assert(chosen and chosen.name == chatName, chosen and chosen.name)
+	assert(taught == "Wins - Best Bid", tostring(taught))
+	assert(ageous == "Bid beats MS", tostring(ageous))
+	SK.Session:SetOverride("Ageous Stabstrong")
+	chosen, winner, taught, ageous = labels()
+	assert(chosen and chosen.name == "Ageous Stabstrong", chosen and chosen.name)
+	assert(winner and winner.name == "Taught Rootbloom", winner and winner.name)
+	assert(taught == "Wins - Best Bid", tostring(taught))
+	assert(ageous == "Bid beats MS", tostring(ageous))
+	assert(chatWinnerName(said[#said]) == "Taught Rootbloom", tostring(said[#said]))
 	session.live = nil
 end)
 
@@ -1597,6 +1706,11 @@ test("several pugs contest the high roll and a plus pug sits out", function()
 		{ name = "Ann", choice = "Bid", position = 1 },
 		{ name = "Bob", choice = "MS", roll = 4, position = 2 },
 	}, false, nil, contest)
+	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Pug", choice = "MS", roll = 90, pug = true },
+		{ name = "Ann", choice = "Bid", roll = 20, position = 1 },
+	}, false, nil, contest)
 	assert(decision.winner.name == "Pug", decision.winner and decision.winner.name)
 	decision = SK.Rules.Priority.Decide({
 		{ name = "Pug", choice = "MS", roll = 80, pug = true },
@@ -1690,11 +1804,11 @@ test("a pug in the raid turns on the contest and only the awarded player gains a
 	live.name = "Sword"
 	SK.Session:Respond("Ann", "MS", 90, "roll")
 	SK.Session:Respond("Fill", "MS", 40, "roll")
-	assert(live.responses[1].pug ~= true, "core pug/fill stayed core")
+	assert(live.responses[1].pug == true, "pug/fill did not enter the contest")
 	assert(live.responses[2].pug == true)
 	local decision = SK.Session:Decision()
 	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
-	assert(decision.winner.pug ~= true)
+	assert(decision.winner.pug == true)
 	SK.Session:CloseTimer()
 	err = SK.Session:Award()
 	assert(not err, err or "")
@@ -1730,6 +1844,169 @@ test("a pug in the raid turns on the contest and only the awarded player gains a
 	err = SK.List:EndRaid()
 	assert(not err, err or "")
 	assert(SK.Saved:Session().plus == nil)
+	restore()
+end)
+
+test("intended rule 1 smallest bid position beats MS and OS", function()
+	local decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", position = 4 },
+		{ name = "Bob", choice = "Bid", position = 1 },
+		{ name = "Cal", choice = "MS", roll = 100, position = 2 },
+		{ name = "Dee", choice = "OS", roll = 100, position = 3 },
+	}, false, nil)
+	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
+	assert(decision.winner.choice == "Bid")
+	assert(decision.winner.position == 1)
+end)
+
+test("intended rule 2 highest MS beats OS when nobody bid", function()
+	local decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 99, position = 1 },
+		{ name = "Bob", choice = "MS", roll = 4, position = 9 },
+		{ name = "Cal", choice = "MS", roll = 20, position = 3 },
+	}, false, nil)
+	assert(decision.winner.name == "Cal", decision.winner and decision.winner.name)
+	assert(decision.winner.choice == "MS")
+end)
+
+test("intended rule 3 highest OS wins when nobody bid or rolled MS", function()
+	local decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 12, position = 1 },
+		{ name = "Bob", choice = "OS", roll = 88, position = 4 },
+		{ name = "Cal", choice = "Pass" },
+	}, false, nil)
+	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
+	assert(decision.winner.choice == "OS")
+end)
+
+test("intended rule 4 unseeded beats seeded inside the same tier", function()
+	local bid = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", roll = 4, unseeded = true },
+		{ name = "Bob", choice = "Bid", position = 1 },
+	}, false, nil)
+	assert(bid.winner.name == "Ann", bid.winner and bid.winner.name)
+	local ms = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "MS", roll = 1, unseeded = true },
+		{ name = "Bob", choice = "MS", roll = 100, position = 1 },
+	}, false, nil)
+	assert(ms.winner.name == "Ann", ms.winner and ms.winner.name)
+	local os = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "OS", roll = 2, unseeded = true },
+		{ name = "Bob", choice = "OS", roll = 99, position = 1 },
+	}, false, nil)
+	assert(os.winner.name == "Ann", os.winner and os.winner.name)
+end)
+
+test("intended rule 5 pug MS is compared with the position bid roll", function()
+	local contest = { active = true, plus = {} }
+	local higher = SK.Rules.Priority.Decide({
+		{ name = "Pug", choice = "MS", roll = 90, pug = true },
+		{ name = "Ann", choice = "Bid", roll = 48, position = 1 },
+	}, false, nil, contest)
+	assert(higher.winner.name == "Pug", higher.winner and higher.winner.name)
+	local lower = SK.Rules.Priority.Decide({
+		{ name = "Pug", choice = "MS", roll = 20, pug = true },
+		{ name = "Ann", choice = "Bid", roll = 48, position = 1 },
+	}, false, nil, contest)
+	assert(lower.winner.name == "Ann", lower.winner and lower.winner.name)
+	local missing = SK.Rules.Priority.Decide({
+		{ name = "Pug", choice = "MS", roll = 90, pug = true },
+		{ name = "Ann", choice = "Bid", position = 1 },
+	}, false, nil, contest)
+	assert(missing.winner.name == "Ann", missing.winner and missing.winner.name)
+	clearList()
+	add("Ann", "Warrior")
+	local err = SK.List:AddPug("Fill", "Mage")
+	assert(not err, err or "")
+	SK.List:Find("Ann").position = 1
+	SK.Teams:Flush()
+	local restore = raidRoster({
+		{ name = "Ann" },
+		{ name = "Fill" },
+	})
+	openLive()
+	local rolled
+	local previousRoll = RandomRoll
+	RandomRoll = function(low, high)
+		rolled = { low = low, high = high }
+	end
+	local previousName = UnitName
+	UnitName = function()
+		return "Ann"
+	end
+	SK.Events:Fire("CHAT_MSG_RAID", "bid", "Ann")
+	assert(rolled and rolled.low == 1 and rolled.high == 100, "position bid did not /roll 100")
+	RandomRoll = previousRoll
+	UnitName = previousName
+	SK.Chat:CancelPendingRoll()
+	restore()
+end)
+
+test("intended rule 6 Taught pug/fill MS 58 beats Ageous bid 48", function()
+	clearList()
+	add("Ageous Stabstrong", "Rogue")
+	add("Taught Rootbloom", "Druid")
+	SK.List:Find("Ageous Stabstrong").position = 1
+	SK.List:Find("Taught Rootbloom").position = 2
+	local restore = raidRoster({
+		{ name = "Ageous Stabstrong" },
+		{ name = "Taught Rootbloom" },
+	})
+	local err = SK.List:SetDraft("Taught Rootbloom", { status = "Pug/fill" })
+	assert(not err, err or "")
+	assert(SK.List:Find("Taught Rootbloom").pug ~= true, "the list row became a real pug")
+	SK.Teams:Flush()
+	local locked = SK.Session:LockRaid()
+	assert(not locked, locked or "")
+	assert(SK.Session:IsLocked() == true)
+	assert(SK.Session:PugInRaid() == true)
+	openLive()
+	SK.Session:Respond("Ageous Stabstrong", "Bid", 48, "roll")
+	SK.Session:Respond("Taught Rootbloom", "MS", 58, "roll")
+	local live = SK.Session:Live()
+	assert(live.responses[2].pug == true, "Taught was not in the pug contest")
+	local winner = SK.Session:RulesWinner()
+	assert(winner and winner.name == "Taught Rootbloom", winner and winner.name)
+	assert(SK.Session:ResultLabel(winner, winner) == "Wins - Best MS")
+	assert(SK.Session:ResultLabel(live.responses[1], winner) ~= "Wins - Best Bid")
+	assert(SK.Session:LeadingLine() == "Winning: Taught Rootbloom, MS, roll 58", SK.Session:LeadingLine())
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	SK.Session:CloseTimer()
+	assert(said[#said] == "Winner: Taught Rootbloom, MS, roll 58.", tostring(said[#said]))
+	SK.Session:SetOverride("Ageous Stabstrong")
+	assert(SK.Session:RulesWinner().name == "Taught Rootbloom", SK.Session:RulesWinner().name)
+	assert(SK.Session:Chosen().name == "Ageous Stabstrong", SK.Session:Chosen().name)
+	assert(SK.Session:ResultLabel(winner, SK.Session:RulesWinner()) == "Wins - Best MS")
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	local session = SK.Saved:Session()
+	local awarded = session.needsTrade[#session.needsTrade]
+	assert(awarded and awarded.winner == "Ageous Stabstrong", awarded and awarded.winner)
+	restore()
+end)
+
+test("intended rule 7 a pug cannot bid and plus clears at end of raid", function()
+	local guest = SK.Rules.Priority.Choices({ pug = true, status = "Pug/fill" }, false, false)
+	assert(not SK.Rules.Priority.Allows(guest, "Bid"), "a pug could bid")
+	assert(SK.Rules.Priority.Allows(guest, "MS"))
+	local fill = SK.Rules.Priority.Choices({ pug = false, status = "Pug/fill", rolls = "Bid, MS, OS" }, false, true)
+	assert(not SK.Rules.Priority.Allows(fill, "Bid"), "pug/fill could bid")
+	clearList()
+	add("Ann", "Warrior")
+	local err = SK.List:AddPug("Fill", "Mage")
+	assert(not err, err or "")
+	local restore = raidRoster({
+		{ name = "Ann" },
+		{ name = "Fill" },
+	})
+	SK.Session:AddPlus("Ann")
+	assert(SK.Session:PlusCount("Ann") == 1, tostring(SK.Session:PlusCount("Ann")))
+	err = SK.List:EndRaid()
+	assert(not err, err or "")
+	assert(SK.Saved:Session().plus == nil, "plus counts stayed after end raid")
 	restore()
 end)
 
@@ -2569,11 +2846,14 @@ test("junk roll lines and random decisions stay inside the rules", function()
 		end
 		return true
 	end
+	local function contestPug(row)
+		return row.pug or row.status == "Pug/fill"
+	end
 	local function coreRows(responses)
 		local core = {}
 		for i = 1, #responses do
 			local row = responses[i]
-			if not row.pug and row.choice ~= "Duplicate" and not row.duplicate then
+			if not contestPug(row) and row.choice ~= "Duplicate" and not row.duplicate then
 				table.insert(core, row)
 			end
 		end
@@ -2586,9 +2866,9 @@ test("junk roll lines and random decisions stay inside the rules", function()
 		for i = 1, #responses do
 			local row = responses[i]
 			if row.choice ~= "Duplicate" and not row.duplicate then
-				if row.choice == "Bid" and (row.position or row.unseeded) and not row.pug then
+				if row.choice == "Bid" and (row.position or row.unseeded) and not contestPug(row) then
 					table.insert(coreBids, row)
-				elseif row.choice == "MS" and row.pug then
+				elseif row.choice == "MS" and contestPug(row) then
 					table.insert(pugMs, row)
 				elseif row.choice == "MS" then
 					table.insert(coreMs, row)
@@ -2612,6 +2892,15 @@ test("junk roll lines and random decisions stay inside the rules", function()
 			end
 		end
 		local blocked = plus0 or #coreBids > 0 or #coreMs > 0
+		local pendingPositionBid = false
+		for i = 1, #coreBids do
+			if coreBids[i].position and not coreBids[i].roll then
+				pendingPositionBid = true
+			end
+		end
+		if pendingPositionBid then
+			return SK.Rules.Priority.Decide(coreRows(responses), seeding, nil)
+		end
 		local eligible = {}
 		for i = 1, #coreMs do
 			if coreMs[i].roll then
@@ -2644,7 +2933,7 @@ test("junk roll lines and random decisions stay inside the rules", function()
 		for i = 1, #eligible do
 			if (eligible[i].roll or 0) == top then
 				table.insert(tied, eligible[i])
-				if eligible[i].pug then
+				if contestPug(eligible[i]) then
 					pugTied = true
 				else
 					coreTied = true
@@ -2715,12 +3004,10 @@ test("junk roll lines and random decisions stay inside the rules", function()
 					end
 				end
 			end
-			if decision.winner and seededBids > 0 then
-				assert(decision.winner.choice == "Bid" and decision.winner.position and not decision.winner.unseeded, label(decision))
-			elseif decision.winner and seeding and unseededBids > 0 then
-				assert(decision.winner.choice == "Bid" and decision.winner.unseeded)
-			elseif decision.winner and seeding and unseededMs > 0 then
-				assert(decision.winner.choice == "MS" and decision.winner.unseeded)
+			if decision.winner and unseededBids > 0 then
+				assert(decision.winner.choice == "Bid" and decision.winner.unseeded, label(decision))
+			elseif decision.winner and seededBids > 0 then
+				assert(decision.winner.choice == "Bid" and decision.winner.position, label(decision))
 			elseif decision.winner and bids > 0 then
 				assert(decision.winner.choice == "Bid")
 			end
@@ -3196,6 +3483,34 @@ test("the master looter keeps an awarded item they already hold out of needs tra
 	err = SK.Session:Award()
 	assert(not err, err or "")
 	assert(#session.needsTrade == before + 1, "another winner skipped Needs Trade")
+	session.needsTrade = {}
+	openLive()
+	live = SK.Session:Live()
+	live.name = "Sword"
+	live.link = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	live.itemID = 12345
+	local previousName = UnitName
+	UnitName = function()
+		return "Ageous", "Deadheart"
+	end
+	local team = SK.Teams:Team()
+	local person = team.people["ageous"]
+	person.name = "Ageous Deadheart"
+	team.people["ageous deadheart"] = person
+	team.people["ageous"] = nil
+	local listed = team.lists[live.listId]
+	if listed then
+		listed.members["ageous deadheart"] = listed.members["ageous"]
+		listed.members["ageous"] = nil
+		listed.pos["ageous deadheart"] = listed.pos["ageous"]
+		listed.pos["ageous"] = nil
+	end
+	SK.Session:Respond("Ageous Deadheart", "MS", 70, "roll")
+	live.state = "closed"
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(#session.needsTrade == before, "a surnamed master looter's own item went to Needs Trade")
+	UnitName = previousName
 	session.needsTrade = {}
 	GetItemCount = previousCount
 	GetNumLootItems = previousNum

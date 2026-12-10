@@ -1078,13 +1078,16 @@ function SK.Session:Respond(name, choice, roll, source, positionHint)
 	else
 		row = SK.List:Find(name)
 	end
+	local realPug = row and row.pug and true or false
+	local fillStatus = row and row.status == "Pug/fill"
 	local record = {
 		name = row and row.name or name,
 		choice = choice,
 		roll = roll,
 		position = row and row.position or nil,
-		pug = row and row.pug or false,
-		unseeded = row and (not row.pug) and (not row.position) or false,
+		status = row and row.status or nil,
+		pug = (realPug or fillStatus) and true or false,
+		unseeded = row and (not realPug) and (not row.position) or false,
 		source = source or "popup",
 		at = time(),
 		late = late or nil,
@@ -1265,6 +1268,14 @@ local function winnerRecord(live, decision)
 	return decision and decision.winner or nil
 end
 
+function SK.Session:RulesWinner()
+	local decision = self:Decision()
+	if not decision then
+		return nil, nil
+	end
+	return decision.winner, decision
+end
+
 function SK.Session:Chosen()
 	local live = self:Live()
 	if not live then
@@ -1274,12 +1285,71 @@ function SK.Session:Chosen()
 	return winnerRecord(live, decision), decision
 end
 
+local function labelName(name)
+	if SK.ShortName then
+		name = SK.ShortName(name)
+	end
+	if type(name) ~= "string" then
+		return ""
+	end
+	return string.lower(name)
+end
+
+function SK.Session:ResultLabel(row, winner)
+	if type(row) ~= "table" then
+		return ""
+	end
+	if row.noRoll then
+		return "No Roll"
+	end
+	if row.late then
+		return "LATE"
+	end
+	if row.duplicate or row.choice == "Duplicate" then
+		return ""
+	end
+	if row.choice == "Pass" then
+		return "Pass"
+	end
+	if type(winner) ~= "table" or labelName(winner.name) == "" then
+		return ""
+	end
+	if labelName(row.name) == labelName(winner.name) then
+		local reason = "High roll"
+		if winner.choice == "Bid" then
+			reason = "Best Bid"
+		elseif winner.choice == "MS" then
+			reason = "Best MS"
+		elseif winner.choice == "OS" then
+			reason = "Best OS"
+		elseif winner.choice == "Roll" then
+			reason = "High roll"
+		elseif winner.choice and winner.choice ~= "" then
+			reason = winner.choice
+		end
+		return "Wins - " .. reason
+	end
+	if winner.choice == "Bid" and row.choice == "Bid" then
+		return "Outbid"
+	end
+	if winner.choice == "Bid" then
+		return "Bid beats " .. (row.choice or "")
+	end
+	if winner.choice == "MS" and row.choice == "OS" then
+		return "Lower tier"
+	end
+	if row.choice == winner.choice then
+		return "Lower roll"
+	end
+	return ""
+end
+
 function SK.Session:LeadingLine()
 	local live = self:Live()
 	if not live or (live.state ~= "open" and live.state ~= "rolloff") then
 		return ""
 	end
-	local winner, decision = self:Chosen()
+	local winner, decision = self:RulesWinner()
 	if winner and winner.name and winner.name ~= "" then
 		local roll = winner.roll and tostring(winner.roll) or ""
 		if winner.choice == "Roll" then
@@ -1348,7 +1418,7 @@ function SK.Session:LeaderView()
 		return nil
 	end
 	if self:IsOfficer() then
-		local winner = self:Chosen()
+		local winner = self:RulesWinner()
 		if not winner or not winner.name or winner.name == "" then
 			return nil
 		end
@@ -1473,7 +1543,7 @@ function SK.Session:CloseTimer()
 		end
 	end
 	live.state = "closed"
-	local winner = self:Chosen()
+	local winner = decision.winner
 	if winner then
 		local roll = winner.roll and tostring(winner.roll) or ""
 		db().note = winner.name .. " wins by " .. winner.choice .. (roll ~= "" and (" " .. roll) or "") .. ". Award, disenchant, or cancel."
