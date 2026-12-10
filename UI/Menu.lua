@@ -2,8 +2,9 @@ SK = SK or {}
 SK.UI = SK.UI or {}
 
 function SK.UI.LiftTooltip()
-	GameTooltip:SetFrameStrata("TOOLTIP")
-	GameTooltip:Raise()
+	-- SetFrameStrata/Raise taint GameTooltip. Bar updates that read the tooltip
+	-- then fail at protected calls such as StanceButton:SetShown. Tooltip strata
+	-- is already above SKF windows, so leave the Blizzard tooltip alone.
 end
 
 SK.UI.windows = {}
@@ -12,6 +13,7 @@ SK.UI.entries = {
 	{ id = "list", label = "List", officer = false },
 	{ id = "import", label = "Import", officer = true },
 	{ id = "rolls", label = "Rolls", officer = true },
+	{ id = "loot", label = "Loot", officer = false },
 	{ id = "history", label = "History", officer = false },
 	{ id = "settings", label = "Settings", officer = false },
 }
@@ -22,6 +24,7 @@ local GROUP = {
 	history = "main",
 	settings = "main",
 	rolls = "rolls",
+	loot = "loot",
 }
 
 local function layoutPoint(id)
@@ -197,7 +200,38 @@ function SK.UI:CreateWindow(id, title)
 	self:ApplyLayout(frame)
 	self:Paint(frame)
 	tinsert(UISpecialFrames, frame:GetName())
+	if hooksecurefunc then
+		hooksecurefunc(frame, "Hide", function(self)
+			SK.UI:HideOwnedPopups(self)
+		end)
+	end
 	return frame
+end
+
+local pick
+
+local function insideWindow(anchor, window)
+	local current = anchor
+	while current do
+		if current == window then
+			return true
+		end
+		if not current.GetParent then
+			return false
+		end
+		current = current:GetParent()
+	end
+	return false
+end
+
+function SK.UI:HideOwnedPopups(window)
+	local menu = self.menu
+	if menu and menu:IsShown() and menu.owner == window then
+		menu:Hide()
+	end
+	if pick and pick:IsShown() and insideWindow(pick.anchor, window) then
+		pick:Hide()
+	end
 end
 
 function SK.UI:Open(id)
@@ -308,6 +342,10 @@ SlashCmdList.SKF = function(msg)
 		SK.UI:Toggle("rolls")
 		return
 	end
+	if msg == "loot" then
+		SK.UI:Toggle("loot")
+		return
+	end
 	local page = {
 		list = "list",
 		import = "import",
@@ -325,8 +363,6 @@ SlashCmdList.SKF = function(msg)
 	end
 	SK.UI:Toggle(id)
 end
-
-local pick
 
 function SK.UI:Pick(anchor, rows, maxLines)
 	if not pick then

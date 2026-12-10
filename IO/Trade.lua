@@ -101,18 +101,28 @@ local function slotCount(bag, slot)
 	return 0, false
 end
 
+local function exactString(link, entry)
+	local wantStr = entryString(entry)
+	local gotStr = itemString(link)
+	return wantStr and gotStr and wantStr == gotStr or false
+end
+
+local function sameItemId(link, entry)
+	local wantId = entryID(entry)
+	local gotId = itemID(link)
+	return wantId and gotId and wantId == gotId or false
+end
+
 local function matches(link, entry)
 	if type(link) ~= "string" then
 		return false
 	end
 	local wantStr = entryString(entry)
 	local gotStr = itemString(link)
-	if wantStr and gotStr and wantStr == gotStr then
-		return true
+	if wantStr and gotStr then
+		return wantStr == gotStr
 	end
-	local wantId = entryID(entry)
-	local gotId = itemID(link)
-	return wantId and gotId and wantId == gotId or false
+	return sameItemId(link, entry)
 end
 
 local function findInBags(entry)
@@ -126,13 +136,11 @@ local function findInBags(entry)
 		for slot = 1, slots do
 			local link = slotLink(bag, slot)
 			local count, locked = slotCount(bag, slot)
-			if link and not locked and count > 0 and matches(link, entry) then
-				local wantStr = entryString(entry)
-				local gotStr = itemString(link)
-				if wantStr and gotStr == wantStr then
+			if link and not locked and count > 0 and (matches(link, entry) or sameItemId(link, entry)) then
+				if exactString(link, entry) then
 					return bag, slot, count
 				end
-				if not fallback then
+				if sameItemId(link, entry) and not fallback then
 					fallback = { bag, slot, count }
 				end
 			end
@@ -420,6 +428,134 @@ local function finishTrade()
 	end
 end
 
+local function slotIsItem(slot)
+	if not GetLootSlotLink or not GetLootSlotLink(slot) then
+		return false
+	end
+	if not GetLootSlotType then
+		return true
+	end
+	local kind = GetLootSlotType(slot)
+	if LOOT_SLOT_ITEM and kind == LOOT_SLOT_ITEM then
+		return true
+	end
+	return kind == 1
+end
+
+local function playerCandidate(slot)
+	if not GetMasterLootCandidate or not UnitName then
+		return nil
+	end
+	local name, second = UnitName("player")
+	local mine = SK.PersonName(name, second)
+	for index = 1, 40 do
+		local candidate = GetMasterLootCandidate(slot, index)
+		if not candidate or candidate == "" then
+			break
+		end
+		local theirs = SK.PersonName(candidate)
+		local full = mine ~= "" and string.lower(theirs) == string.lower(mine)
+		local firstOnly = not (SK.HasSurname(mine) and SK.HasSurname(theirs))
+		local first = firstOnly and SK.FirstName(mine) ~= "" and string.lower(SK.FirstName(theirs)) == string.lower(SK.FirstName(mine))
+		if full or first then
+			return index
+		end
+	end
+	return nil
+end
+
+local function giveSlot(slot, winner)
+	local candidate
+	if GetMasterLootCandidate then
+		for index = 1, 40 do
+			local name = GetMasterLootCandidate(slot, index)
+			if not name or name == "" then
+				break
+			end
+			if sameName(name, winner) then
+				candidate = index
+				break
+			end
+		end
+	end
+	if not candidate then
+		candidate = playerCandidate(slot)
+		if candidate and not sameName(winner, UnitName("player")) then
+			candidate = nil
+		end
+	end
+	local ok = false
+	if candidate then
+		ok = pcall(GiveMasterLoot, slot, candidate)
+	end
+	if not ok then
+		ok = pcall(GiveMasterLoot, slot, winner)
+	end
+	return ok
+end
+
+local function slotMatches(slot, entry)
+	if not slotIsItem(slot) then
+		return false
+	end
+	local link = GetLootSlotLink(slot)
+	if not link then
+		return false
+	end
+	if entry.corpseLink and link ~= entry.corpseLink and itemID(link) ~= entryID(entry) then
+		return false
+	end
+	local wantId = entryID(entry)
+	if wantId and itemID(link) ~= wantId then
+		return false
+	end
+	if not matches(link, entry) then
+		return false
+	end
+	return true
+end
+
+function SK.Trade:InBags(entry)
+	if type(entry) ~= "table" then
+		return false
+	end
+	if findInBags(entry) then
+		return true
+	end
+	local id = entryID(entry)
+	if id and GetItemCount then
+		local held = GetItemCount(id)
+		return type(held) == "number" and held > 0
+	end
+	return false
+end
+
+function SK.Trade:StillOnCorpse(entry)
+	if type(entry) ~= "table" or not GetNumLootItems or not GetLootSlotLink then
+		return false
+	end
+	local slots = GetNumLootItems() or 0
+	for slot = 1, slots do
+		if slotMatches(slot, entry) then
+			return true
+		end
+	end
+	return false
+end
+
+function SK.Trade:WinnerHolds(entry, winner)
+	if not sameName(winner, UnitName and UnitName("player") or "") then
+		return false
+	end
+	if not self:InBags(entry) then
+		return false
+	end
+	if self:StillOnCorpse(entry) then
+		return false
+	end
+	return true
+end
+
 function SK.Trade:GiveMasterLoot(entry, winner)
 	if not masterLootMethod() or not GiveMasterLoot or not GetNumLootItems then
 		return false
@@ -428,49 +564,83 @@ function SK.Trade:GiveMasterLoot(entry, winner)
 	if slots < 1 then
 		return false
 	end
-	local wantId = entryID(entry)
-	for slot = 1, slots do
-		local slotType = GetLootSlotType and GetLootSlotType(slot)
-		if slotType and LOOT_SLOT_ITEM and slotType ~= LOOT_SLOT_ITEM and slotType ~= 1 then
-			slotType = "skip"
+	local function give(slot)
+		if not slotIsItem(slot) then
+			return false
 		end
-		local link = GetLootSlotLink and GetLootSlotLink(slot)
-		if slotType ~= "skip" and link and (not wantId or itemID(link) == wantId) and matches(link, entry) then
-			local candidate
-			if GetMasterLootCandidate then
-				for index = 1, 40 do
-					local name = GetMasterLootCandidate(slot, index)
-					if not name or name == "" then
-						break
-					end
-					if sameName(name, winner) then
-						candidate = index
-						break
+		local ok = giveSlot(slot, winner)
+		if not ok then
+			return false
+		end
+		if SK.Debug then
+			SK.Debug:Line("Trade", "master", SK.Item.Display(entry) .. " to " .. tostring(winner))
+		end
+		return true
+	end
+	local function scan(want)
+		if entry.corpseSlot and want(entry.corpseSlot) and give(entry.corpseSlot) then
+			return true
+		end
+		for slot = 1, slots do
+			if slot ~= entry.corpseSlot and want(slot) and give(slot) then
+				return true
+			end
+		end
+		return false
+	end
+	local function exactSlot(slot)
+		local link = GetLootSlotLink(slot)
+		return link and exactString(link, entry) or false
+	end
+	local function idSlot(slot)
+		local link = GetLootSlotLink(slot)
+		return link and sameItemId(link, entry) and not exactString(link, entry) or false
+	end
+	if scan(exactSlot) then
+		return true
+	end
+	for slot = 1, slots do
+		if exactSlot(slot) then
+			return false
+		end
+	end
+	return scan(idSlot)
+end
+
+function SK.Trade:GiveAllToSelf(skip)
+	if not masterLootMethod() or not GiveMasterLoot or not GetNumLootItems then
+		return "Master loot is not available."
+	end
+	local name = UnitName and UnitName("player") or ""
+	local slots = GetNumLootItems() or 0
+	local given = 0
+	local rows = {}
+	for slot = slots, 1, -1 do
+		if (not skip or not skip[slot]) and slotIsItem(slot) then
+			local link = GetLootSlotLink and GetLootSlotLink(slot)
+			local quality = nil
+			if GetLootSlotInfo then
+				local ok, _, _, _, fourth, fifth = pcall(GetLootSlotInfo, slot)
+				if ok then
+					if type(fifth) == "number" and fifth >= 0 and fifth <= 7 then
+						quality = fifth
+					elseif type(fourth) == "number" and fourth >= 0 and fourth <= 7 then
+						quality = fourth
 					end
 				end
 			end
-			local before = link
-			local ok = false
-			if candidate then
-				ok = pcall(GiveMasterLoot, slot, candidate)
+			if giveSlot(slot, name) then
+				given = given + 1
+				if type(link) == "string" and link ~= "" then
+					table.insert(rows, { link = link, quality = quality, slot = slot })
+				end
 			end
-			if not ok then
-				ok = pcall(GiveMasterLoot, slot, winner)
-			end
-			if not ok then
-				return false
-			end
-			local after = GetLootSlotLink and GetLootSlotLink(slot)
-			if after and after == before then
-				return false
-			end
-			if SK.Debug then
-				SK.Debug:Line("Trade", "master", SK.Item.Display(entry) .. " to " .. tostring(winner))
-			end
-			return true
 		end
 	end
-	return false
+	if given < 1 then
+		return "No items were looted."
+	end
+	return nil, rows
 end
 
 local function onAccept(playerAccepted, targetAccepted)

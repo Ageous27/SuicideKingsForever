@@ -35,10 +35,6 @@ function SK.Rules.Priority.Allows(choices, choice)
 	return allows(choices, choice)
 end
 
-local function byPosition(a, b)
-	return (a.position or 9999) < (b.position or 9999)
-end
-
 local function byBid(a, b)
 	if a.unseeded ~= b.unseeded then
 		return a.unseeded and true or false
@@ -73,16 +69,6 @@ local function pickRolls(list)
 	if #tied == 1 then
 		return tied[1], nil
 	end
-	local placed = {}
-	for i = 1, #tied do
-		if tied[i].position then
-			table.insert(placed, tied[i])
-		end
-	end
-	if #placed > 0 then
-		table.sort(placed, byPosition)
-		return placed[1], nil
-	end
 	return nil, tied
 end
 
@@ -101,6 +87,8 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	local unseededMs = {}
 	local unseededOs = {}
 	local duplicates = {}
+	local lates = {}
+	local loose = {}
 	local allowed
 	local tierOnly
 	if rolloff and rolloff.names then
@@ -110,7 +98,9 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	for i = 1, #(responses or {}) do
 		local row = responses[i]
 		local key = string.lower(row.name)
-		if row.duplicate or row.choice == "Duplicate" then
+		if row.late then
+			table.insert(lates, row)
+		elseif row.duplicate or row.choice == "Duplicate" then
 			if not allowed or allowed[key] then
 				table.insert(duplicates, row)
 			end
@@ -126,6 +116,8 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 				if row.unseeded then
 					table.insert(unseededBids, row)
 				end
+			elseif choice == "Bid" then
+				table.insert(loose, row)
 			elseif choice == "MS" or choice == "Roll" then
 				table.insert(ms, row)
 				if row.unseeded then
@@ -259,15 +251,12 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	end
 	if contestHandled and (winner or tie) then
 		winner = winner
-	elseif seeding and not rolloff and (#unseededBids + #unseededMs + #unseededOs) > 0 then
+	elseif seeding and not rolloff and (#unseededBids + #unseededMs) > 0 then
 		local pool = unseededMs
 		local tier = "MS"
 		if #unseededBids > 0 then
 			pool = unseededBids
 			tier = "Bid"
-		elseif #unseededOs > 0 and #unseededMs == 0 then
-			pool = unseededOs
-			tier = "OS"
 		end
 		winner, tie = pickRolls(pool)
 		if tie then
@@ -305,9 +294,11 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 		end
 	end
 	appendAll(ordered, showBids)
+	appendAll(ordered, loose)
 	appendAll(ordered, showMs)
 	appendAll(ordered, showOs)
 	appendAll(ordered, showPasses)
 	appendAll(ordered, showDuplicates)
+	appendAll(ordered, lates)
 	return { ordered = ordered, winner = winner, tie = tie }
 end

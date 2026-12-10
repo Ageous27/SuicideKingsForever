@@ -58,6 +58,10 @@ function SK.Gargul:BlockRollOff()
 	return session and session.blockGargul and true or false
 end
 
+function SK.Gargul:BlockMasterLooter()
+	return self.engine == "skf" or self:BlockRollOff()
+end
+
 function SK.Gargul:CloseMasterLooter()
 	local GL = self:Api()
 	if not GL or not GL.MasterLooterUI or not GL.MasterLooterUI.close then
@@ -65,6 +69,56 @@ function SK.Gargul:CloseMasterLooter()
 	end
 	pcall(function()
 		GL.MasterLooterUI:close()
+	end)
+end
+
+function SK.Gargul:SuppressMasterLooter()
+	local GL = self:Api()
+	local ui = GL and GL.MasterLooterUI
+	if type(ui) == "table" and type(ui.closeReopenMasterLooterUIButton) == "function" then
+		pcall(function()
+			ui:closeReopenMasterLooterUIButton()
+		end)
+	end
+	self:CloseMasterLooter()
+	self:HideItemHotkeys()
+	if self:HideForeignRoller() then
+		self:HideTradeTimers()
+	end
+end
+
+function SK.Gargul:MasterLooterReady()
+	local GL = self:Api()
+	local ui = GL and GL.MasterLooterUI
+	if type(ui) ~= "table" or not GL.Interface or type(GL.Interface.get) ~= "function" then
+		return false
+	end
+	local ok, button = pcall(GL.Interface.get, GL.Interface, ui, "Button.Start")
+	return ok and button and true or false
+end
+
+function SK.Gargul:HideTradeTimers()
+	local GL = self:Api()
+	local overview = GL and GL.Interface and GL.Interface.TradeTime and GL.Interface.TradeTime.Overview
+	if type(overview) == "table" and type(overview.close) == "function" then
+		pcall(function()
+			overview:close()
+		end)
+	end
+	local frame = _G["Gargul.Interface.TradeTime.Overview.Window"]
+	if frame and frame.Hide then
+		frame:Hide()
+	end
+end
+
+function SK.Gargul:HideItemHotkeys()
+	local GL = self:Api()
+	local legend = GL and GL.Interface and GL.Interface.ShortcutKeysLegend
+	if type(legend) ~= "table" or type(legend.close) ~= "function" then
+		return
+	end
+	pcall(function()
+		legend:close()
 	end)
 end
 
@@ -79,23 +133,152 @@ function SK.Gargul:SetBlockRollOff(enabled)
 	end
 end
 
-local drawWrapped = false
+local wrappedDraw = nil
+local wrappedReopen = nil
+local wrappedWidgets = nil
+local wrappedLegend = nil
+local wrappedStartMessage = nil
+local wrappedSendChat = nil
+local wrappedTradeOpen = nil
+local wrappedTradeRefresh = nil
+
+local function formatMatches(fmt, message)
+	if type(fmt) ~= "string" or type(message) ~= "string" or fmt == "" then
+		return false
+	end
+	local escaped = string.gsub(fmt, "([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+	escaped = string.gsub(escaped, "%%%%s", ".+")
+	return string.match(message, "^" .. escaped .. "$") ~= nil
+end
+
+function SK.Gargul:RollChat(message)
+	if type(message) ~= "string" then
+		return false
+	end
+	local chat = _G.Gargul_L and _G.Gargul_L.CHAT or {}
+	local patterns = {
+		chat["You have %s seconds to roll on %s"],
+		chat["%s seconds to roll"],
+		chat["Stop your rolls!"],
+		"You have %s seconds to roll on %s",
+		"%s seconds to roll",
+		"Stop your rolls!",
+	}
+	for i = 1, #patterns do
+		local pattern = patterns[i]
+		if message == pattern or formatMatches(pattern, message) then
+			return true
+		end
+	end
+	return false
+end
+
+function SK.Gargul:WrapRollChat()
+	local GL = self:Api()
+	if not GL then
+		return
+	end
+	local roll = GL.RollOff
+	if type(roll) == "table" and type(roll.postStartMessage) == "function" and wrappedStartMessage ~= roll.postStartMessage then
+		local original = roll.postStartMessage
+		function roll:postStartMessage(...)
+			if SK.Gargul:HideForeignRoller() then
+				return true
+			end
+			return original(self, ...)
+		end
+		wrappedStartMessage = roll.postStartMessage
+	end
+	if type(GL.sendChatMessage) == "function" and wrappedSendChat ~= GL.sendChatMessage then
+		local original = GL.sendChatMessage
+		function GL:sendChatMessage(message, ...)
+			if SK.Gargul:HideForeignRoller() and SK.Gargul:RollChat(message) then
+				return
+			end
+			return original(self, message, ...)
+		end
+		wrappedSendChat = GL.sendChatMessage
+	end
+end
+
+function SK.Gargul:WrapTradeTimers()
+	local GL = self:Api()
+	local overview = GL and GL.Interface and GL.Interface.TradeTime and GL.Interface.TradeTime.Overview
+	if type(overview) ~= "table" then
+		return
+	end
+	if type(overview.open) == "function" and wrappedTradeOpen ~= overview.open then
+		local original = overview.open
+		function overview:open(...)
+			if SK.Gargul:HideForeignRoller() then
+				SK.Gargul:HideTradeTimers()
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedTradeOpen = overview.open
+	end
+	if type(overview.refreshNow) == "function" and wrappedTradeRefresh ~= overview.refreshNow then
+		local original = overview.refreshNow
+		function overview:refreshNow(...)
+			if SK.Gargul:HideForeignRoller() then
+				SK.Gargul:HideTradeTimers()
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedTradeRefresh = overview.refreshNow
+	end
+end
 
 function SK.Gargul:WrapRollOff()
-	if drawWrapped then
-		return
-	end
 	local GL = self:Api()
-	if not GL or type(GL.MasterLooterUI) ~= "table" or type(GL.MasterLooterUI.draw) ~= "function" then
+	local ui = GL and GL.MasterLooterUI
+	if type(ui) ~= "table" then
 		return
 	end
-	drawWrapped = true
-	local original = GL.MasterLooterUI.draw
-	function GL.MasterLooterUI:draw(...)
-		if SK.Gargul:BlockRollOff() then
-			return
+	if type(ui.draw) == "function" and wrappedDraw ~= ui.draw then
+		local original = ui.draw
+		function ui:draw(...)
+			if SK.Gargul:BlockMasterLooter() then
+				SK.Gargul:SuppressMasterLooter()
+				return
+			end
+			return original(self, ...)
 		end
-		return original(self, ...)
+		wrappedDraw = ui.draw
+	end
+	if type(ui.drawReopenMasterLooterUIButton) == "function" and wrappedReopen ~= ui.drawReopenMasterLooterUIButton then
+		local original = ui.drawReopenMasterLooterUIButton
+		function ui:drawReopenMasterLooterUIButton(...)
+			if SK.Gargul:BlockMasterLooter() then
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedReopen = ui.drawReopenMasterLooterUIButton
+	end
+	if type(ui.updateWidgets) == "function" and wrappedWidgets ~= ui.updateWidgets then
+		local original = ui.updateWidgets
+		function ui:updateWidgets(...)
+			if not SK.Gargul:MasterLooterReady() then
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedWidgets = ui.updateWidgets
+	end
+	local legend = GL and GL.Interface and GL.Interface.ShortcutKeysLegend
+	if type(legend) == "table" and type(legend.draw) == "function" and wrappedLegend ~= legend.draw then
+		local original = legend.draw
+		function legend:draw(...)
+			if SK.Gargul:HideForeignRoller() then
+				SK.Gargul:HideItemHotkeys()
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedLegend = legend.draw
 	end
 end
 
@@ -204,6 +387,7 @@ function SK.Gargul:Choose(engine)
 	self:Broadcast()
 	if engine == "skf" then
 		self:HideRoller()
+		self:SuppressMasterLooter()
 		SK.Print("Loot is running in Suicide Kings Forever.")
 	else
 		self:Stop()
@@ -224,6 +408,7 @@ function SK.Gargul:ApplyRemote(engine)
 	self.engine = engine
 	if engine == "skf" then
 		self:HideRoller()
+		self:SuppressMasterLooter()
 	elseif _G.SKFRaiderPopup then
 		_G.SKFRaiderPopup:Hide()
 	end
@@ -372,7 +557,12 @@ function SK.Gargul:Stop()
 end
 
 function SK.Gargul:Install()
+	self:WrapRollChat()
 	self:WrapRollOff()
+	self:WrapTradeTimers()
+	if self:HideForeignRoller() then
+		self:HideTradeTimers()
+	end
 	if hooked then
 		return
 	end
@@ -463,6 +653,7 @@ SK.Events:On("SK_SESSION", function(reason)
 				SK.Gargul.engine = "skf"
 				SK.Gargul.asking = false
 				SK.Gargul:Broadcast()
+				SK.Gargul:SuppressMasterLooter()
 			end
 		end
 		local live = SK.Session:Live()

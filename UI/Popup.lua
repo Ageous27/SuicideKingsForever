@@ -8,7 +8,7 @@ local BACKDROP = {
 }
 
 local frame = CreateFrame("Frame", "SKFRaiderPopup", UIParent, "BackdropTemplate")
-frame:SetSize(420, 210)
+frame:SetSize(286, 161)
 frame:SetFrameStrata("FULLSCREEN_DIALOG")
 frame:SetClampedToScreen(true)
 frame:SetMovable(true)
@@ -64,21 +64,61 @@ tinsert(UISpecialFrames, frame:GetName())
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", -2, -2)
 
-local itemText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-itemText:SetPoint("TOP", 0, -28)
-itemText:SetWidth(340)
+local itemButton = CreateFrame("Button", nil, frame)
+itemButton:SetSize(231, 15)
+itemButton:SetPoint("TOP", 0, -16)
+itemButton:RegisterForClicks("LeftButtonUp")
+local itemText = itemButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+itemText:SetAllPoints()
 itemText:SetJustifyH("CENTER")
 itemText:SetText("Item")
 
+local function showPopupItem(owner)
+	local live = SK.Session:Live()
+	local link = live and SK.Item.ChatLink(live)
+	if type(link) ~= "string" or not string.find(link, "item:", 1, true) or not GameTooltip then
+		return
+	end
+	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+	if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then
+		GameTooltip:Show()
+		if SK.UI and SK.UI.LiftTooltip then
+			SK.UI.LiftTooltip()
+		end
+	else
+		GameTooltip:Hide()
+	end
+end
+
+itemButton:SetScript("OnEnter", showPopupItem)
+itemButton:SetScript("OnLeave", function()
+	if GameTooltip then
+		GameTooltip:Hide()
+	end
+end)
+itemButton:SetScript("OnClick", function()
+	local live = SK.Session:Live()
+	local link = live and SK.Item.ChatLink(live)
+	if type(link) ~= "string" or not string.find(link, "|Hitem", 1, true) then
+		return
+	end
+	if IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_GetActiveWindow then
+		local edit = ChatEdit_GetActiveWindow()
+		if edit and edit.Insert then
+			edit:Insert(link)
+		end
+	end
+end)
+
 local whoText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-whoText:SetPoint("TOP", itemText, "BOTTOM", 0, -6)
-whoText:SetWidth(340)
+whoText:SetPoint("TOP", itemText, "BOTTOM", 0, -5)
+whoText:SetWidth(231)
 whoText:SetJustifyH("CENTER")
 
 local barBack = frame:CreateTexture(nil, "BACKGROUND")
 barBack:SetColorTexture(0.15, 0.12, 0.05, 0.9)
-barBack:SetPoint("TOP", whoText, "BOTTOM", 0, -12)
-barBack:SetSize(280, 18)
+barBack:SetPoint("TOP", whoText, "BOTTOM", 0, -8)
+barBack:SetSize(190, 12)
 
 local bar = CreateFrame("StatusBar", nil, frame)
 bar:SetPoint("TOPLEFT", barBack, "TOPLEFT", 1, -1)
@@ -93,21 +133,29 @@ barText:SetPoint("CENTER", barBack, "CENTER", 0, 0)
 barText:SetText("15s")
 
 local footnote = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-footnote:SetPoint("BOTTOM", 0, 16)
-footnote:SetText("Pick once. This window closes after your choice.")
+footnote:SetPoint("BOTTOM", 0, 28)
+footnote:SetWidth(260)
+footnote:SetJustifyH("CENTER")
+footnote:SetText("Pick a response. You can change it until the roll ends.")
+
+local winningText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+winningText:SetPoint("BOTTOM", 0, 10)
+winningText:SetWidth(260)
+winningText:SetJustifyH("CENTER")
+winningText:SetTextColor(1, 0.82, 0)
+winningText:SetText("")
 
 local buttons = {}
 local order = { "Bid", "Roll", "MS", "OS", "Pass" }
 local current = nil
-local picked = nil
+local applied = nil
 
-local function lockButtons()
-	for i = 1, #order do
-		local button = buttons[order[i]]
-		if button then
-			button:Disable()
-		end
+local function choiceLine(choice, roll)
+	local text = "Your choice: " .. tostring(choice or "")
+	if roll then
+		text = text .. " " .. tostring(roll)
 	end
+	return text .. ". You can change it until the roll ends."
 end
 
 local function unlockButtons()
@@ -119,29 +167,43 @@ local function unlockButtons()
 	end
 end
 
-local function closeAfterChoice()
-	frame.dismissed = frame.token
-	frame:Hide()
-end
-
 local function sendChoice(choice)
-	if picked then
+	local live = SK.Session:Live()
+	local open = live and (live.state == "open" or live.state == "rolloff") and time() <= (live.endsAt or 0)
+	if not open then
 		return
 	end
-	picked = choice
+	local allowed = SK.Session:ChoicesFor(UnitName("player"))
+	local ok = false
+	for i = 1, #allowed do
+		if allowed[i] == choice then
+			ok = true
+		end
+	end
+	if not ok then
+		return
+	end
+	if current == choice and applied == frame.token then
+		return
+	end
+	local replacing = current ~= nil and current ~= choice
 	current = choice
-	lockButtons()
-	closeAfterChoice()
+	applied = frame.token
+	local id = SK.Preselect and SK.Preselect.ItemID and SK.Preselect:ItemID(live)
+	if id and SK.Preselect.Set then
+		SK.Preselect:Set(id, choice)
+	end
+	footnote:SetText(choiceLine(choice))
 	if choice == "MS" or choice == "OS" or choice == "Roll" then
 		if SK.Chat and SK.Chat.RollFor then
-			SK.Chat:RollFor(choice)
+			SK.Chat:RollFor(choice, replacing)
 		end
 		return
 	end
 	local name = SK.ShortName(UnitName("player"))
+	local row
 	if choice == "Bid" then
 		local live = SK.Session:Live()
-		local row
 		if live and live.listId and SK.Teams and SK.Teams.Row then
 			row = SK.Teams:Row(live.listId, name)
 		else
@@ -157,19 +219,32 @@ local function sendChoice(choice)
 			return
 		end
 	end
+	if SK.Chat and SK.Chat.CancelPendingRoll then
+		SK.Chat:CancelPendingRoll()
+	end
+	local hint = nil
+	if choice == "Bid" and row and not row.pug then
+		hint = row.position and tostring(row.position) or "unseeded"
+	end
+	local who = row and row.name or name
+	local source = replacing and "change" or "popup"
 	if SK.Session:IsOfficer() then
-		SK.Session:Respond(name, choice, nil, "popup")
+		SK.Session:Respond(who, choice, nil, source, hint)
 	elseif SK.Sync and SK.Sync.SendResponse then
-		SK.Sync:SendResponse(choice, nil)
+		SK.Sync:SendResponse(choice, nil, who, replacing)
 	end
 end
 
 for i = 1, #order do
 	local choice = order[i]
 	local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	button:SetSize(72, 24)
+	button:SetSize(46, 16)
 	button:SetText(choice)
 	button:SetScript("OnClick", function()
+		if SK.UI and SK.UI.ChooseRoll then
+			SK.UI.ChooseRoll(choice)
+			return
+		end
 		sendChoice(choice)
 	end)
 	buttons[choice] = button
@@ -229,25 +304,41 @@ local function refresh(reason)
 		end
 		return
 	end
-	if not frame:IsShown() or frame.token ~= token then
-		picked = nil
+	local preset = open and SK.Preselect and SK.Preselect.ForLive and SK.Preselect:ForLive(live) or nil
+	local presetOk = false
+	for i = 1, #allowed do
+		if allowed[i] == preset then
+			presetOk = true
+		end
+	end
+	if frame.token ~= token then
 		current = nil
+		applied = nil
 		unlockButtons()
+		if presetOk then
+			current = preset
+		end
 		if #allowed == 0 then
 			footnote:SetText("You are not eligible to roll on this list.")
+		elseif current then
+			footnote:SetText(choiceLine(current))
 		else
-			footnote:SetText("Pick once. This window closes after your choice.")
+			footnote:SetText("Pick a response. You can change it until the roll ends.")
 		end
 	end
 	frame.token = token
+	if presetOk and applied ~= token then
+		sendChoice(preset)
+	end
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	if not frame:IsShown() then
 		applyPopupLayout()
 		frame:Show()
 	end
 	frame:Raise()
-	itemText:SetText(SK.Item.Display(live) or "Item")
+	itemText:SetText(SK.Item.ChatLink(live) or "Item")
 	whoText:SetText(personLine(name))
+	winningText:SetText(SK.Session:LeadingLine())
 	local duration = live.duration or 15
 	if duration < 1 then
 		duration = 15
@@ -260,13 +351,13 @@ local function refresh(reason)
 	for i = 1, #allowed do
 		shown[allowed[i]] = true
 	end
-	local x = 46
+	local x = 16
 	for i = 1, #order do
 		local choice = order[i]
 		local button = buttons[choice]
 		if shown[choice] then
 			button:ClearAllPoints()
-			button:SetPoint("BOTTOMLEFT", x, 40)
+			button:SetPoint("BOTTOMLEFT", x, 44)
 			button:Show()
 			local font = button:GetFontString()
 			if font then
@@ -276,7 +367,7 @@ local function refresh(reason)
 					font:SetTextColor(1, 1, 1)
 				end
 			end
-			x = x + 80
+			x = x + 52
 		else
 			button:Hide()
 		end
@@ -288,11 +379,31 @@ function SK.UI.ShowRollPopup(reason)
 	refresh(reason or "start")
 end
 
+function SK.UI.ChooseRoll(choice)
+	sendChoice(choice)
+	refresh("choose")
+end
+
 SK.Events:On("SK_READY", applyPopupLayout)
 SK.Events:On("SK_OWN_ROLL", function(choice, roll)
 	if current == choice and roll then
-		footnote:SetText("Your choice: " .. choice .. " " .. roll)
+		footnote:SetText(choiceLine(choice, roll))
 	end
+end)
+SK.Events:On("SK_PRESELECT", function(id, choice)
+	local live = SK.Session:Live()
+	local liveId = live and SK.Preselect and SK.Preselect.ItemID and SK.Preselect:ItemID(live)
+	if not liveId or liveId ~= id then
+		return
+	end
+	if live.state ~= "open" and live.state ~= "rolloff" then
+		return
+	end
+	if time() > (live.endsAt or 0) then
+		return
+	end
+	sendChoice(choice)
+	refresh("preselect")
 end)
 SK.Events:On("SK_SESSION", refresh)
 SK.Events:On("SK_LIST_CHANGED", function()
@@ -306,8 +417,8 @@ frame:SetScript("OnUpdate", function()
 	if not live or time() > (live.endsAt or 0) then
 		frame:Hide()
 		current = nil
-		picked = nil
-		footnote:SetText("Pick once. This window closes after your choice.")
+		applied = nil
+		footnote:SetText("Pick a response. You can change it until the roll ends.")
 		return
 	end
 	local duration = live.duration or 15
@@ -315,5 +426,6 @@ frame:SetScript("OnUpdate", function()
 	bar:SetMinMaxValues(0, math.max(1, duration))
 	bar:SetValue(math.min(duration, remain))
 	barText:SetText(math.ceil(remain) .. "s")
-	itemText:SetText(SK.Item.Display(live))
+	itemText:SetText(SK.Item.ChatLink(live))
+	winningText:SetText(SK.Session:LeadingLine())
 end)

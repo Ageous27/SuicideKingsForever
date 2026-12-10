@@ -174,7 +174,7 @@ local function applyBank(bucket)
 		end
 	end
 	if SK.Teams then
-		SK.Teams:ApplyPieces(parts, bucket.locked)
+		SK.Teams:ApplyPieces(parts, bucket.locked, true)
 	end
 	SK.Debug:Line("Sync", "team", #parts .. " pieces")
 end
@@ -186,6 +186,7 @@ function SK.Sync:Request()
 	self.pending = true
 	local function go()
 		self.pending = false
+		self:AnnounceVersion()
 		if SK.Session:IsOfficer() then
 			self:Broadcast()
 		else
@@ -222,6 +223,97 @@ local function apply(bucket)
 	SK.Debug:Line("Sync", "snapshot", #rows .. " rows")
 end
 
+local seenVersion = {}
+local warnedOld = {}
+local warnedBehind = nil
+local announcedAt = 0
+
+local function versionParts(text)
+	local parts = {}
+	if type(text) ~= "string" then
+		return parts
+	end
+	for piece in string.gmatch(text, "%d+") do
+		table.insert(parts, tonumber(piece))
+	end
+	return parts
+end
+
+function SK.Sync.CompareVersion(a, b)
+	local left = versionParts(a)
+	local right = versionParts(b)
+	if #left == 0 or #right == 0 then
+		return nil
+	end
+	local n = #left
+	if #right > n then
+		n = #right
+	end
+	for i = 1, n do
+		local da = left[i] or 0
+		local db = right[i] or 0
+		if da < db then
+			return -1
+		end
+		if da > db then
+			return 1
+		end
+	end
+	return 0
+end
+
+function SK.Sync:ResetVersionCheck()
+	seenVersion = {}
+	warnedOld = {}
+	warnedBehind = nil
+	announcedAt = 0
+end
+
+function SK.Sync:AnnounceVersion()
+	announcedAt = time()
+	send("U," .. tostring(SK.VERSION or ""))
+end
+
+local function displayName(name)
+	if SK.Roster and SK.Roster.Resolve then
+		local resolved = SK.Roster:Resolve(name)
+		if type(resolved) == "string" and resolved ~= "" then
+			return resolved
+		end
+	end
+	local full = SK.ShortName and SK.ShortName(name) or name
+	if type(full) ~= "string" or full == "" then
+		return name
+	end
+	return full
+end
+
+function SK.Sync:NoteVersion(name, version)
+	if type(name) ~= "string" or name == "" or type(version) ~= "string" then
+		return
+	end
+	local order = SK.Sync.CompareVersion(version, SK.VERSION)
+	if order == nil then
+		return
+	end
+	seenVersion[name] = version
+	local who = displayName(name)
+	if order < 0 and warnedOld[name] ~= version then
+		warnedOld[name] = version
+		if SK.Print then
+			SK.Print("Warning: " .. who .. " is running Suicide Kings Forever " .. version .. ". This copy is " .. tostring(SK.VERSION) .. ".")
+		end
+	elseif order > 0 and (not warnedBehind or (SK.Sync.CompareVersion(version, warnedBehind) or 0) > 0) then
+		warnedBehind = version
+		if SK.Print then
+			SK.Print("Warning: your Suicide Kings Forever is " .. tostring(SK.VERSION) .. ". " .. who .. " is running " .. version .. ".")
+		end
+	end
+	if time() - announcedAt >= 5 then
+		self:AnnounceVersion()
+	end
+end
+
 local function onAddon(prefix, text, _, sender)
 	if prefix ~= PREFIX or type(text) ~= "string" then
 		return
@@ -249,12 +341,29 @@ local function onAddon(prefix, text, _, sender)
 					teamName = teamName ~= "" and teamName or nil,
 					listId = listId ~= "" and listId or nil,
 					listName = listName ~= "" and listName or nil,
+					raidId = (function()
+						local stamped = string.match(text, "^H|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[01]|[^|]*|[^|]*|[^|]*|[^|]*|([^|]*)$")
+						if type(stamped) == "string" and stamped ~= "" then
+							return stamped
+						end
+						if eventType == "loot" and SK.Session and SK.Session.RaidId then
+							return SK.Session:RaidId()
+						end
+						return nil
+					end)(),
 				})
 			end
 		end
 		return
 	end
 	local kind = string.match(text, "^([^,]+)")
+	if kind == "U" then
+		if sender ~= me then
+			local version = string.match(text, "^U,(.*)$")
+			SK.Sync:NoteVersion(sender, version)
+		end
+		return
+	end
 	if kind == "D" then
 		if sender ~= me then
 			local id = string.match(text, "^D,(.+)$")
@@ -268,9 +377,24 @@ local function onAddon(prefix, text, _, sender)
 		if sender ~= me and SK.Session:IsOfficer() then
 			SK.Sync:Broadcast()
 			SK.Sync:BroadcastSettings()
+			SK.Sync:BroadcastRaid()
+			SK.Sync:BroadcastPending()
 			if SK.Gargul then
 				SK.Gargul:Broadcast()
 			end
+		end
+		return
+	end
+	if kind == "P" then
+		if sender ~= me and not SK.Session:IsOfficer() then
+			SK.Session:ApplyPendingMessage(text)
+		end
+		return
+	end
+	if kind == "N" then
+		if sender ~= me and not SK.Session:IsOfficer() then
+			local id = string.match(text, "^N,(.*)$") or ""
+			SK.Session:SetRaidId(id)
 		end
 		return
 	end
@@ -283,7 +407,10 @@ local function onAddon(prefix, text, _, sender)
 	end
 	if kind == "G" then
 		if sender ~= me and not SK.Session:IsOfficer() then
-			local drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+),([01])$")
+			local drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss, listBehavior = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+),([01]),([ldbn][ldbn][ldbn])$")
+			if not drop then
+				drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+),([01])$")
+			end
 			if not drop then
 				drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+)$")
 			end
@@ -297,7 +424,7 @@ local function onAddon(prefix, text, _, sender)
 				drop, timer, countdown = string.match(text, "^G,([^,]+),([^,]+),([^,]+)$")
 			end
 			if drop then
-				SK.Settings:ApplyRemote(drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss)
+				SK.Settings:ApplyRemote(drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss, listBehavior)
 			end
 		end
 		return
@@ -324,9 +451,22 @@ local function onAddon(prefix, text, _, sender)
 	end
 	if kind == "R" then
 		if sender ~= me and SK.Session:IsOfficer() then
-			local choice, roll = string.match(text, "^R,([^,]+),([^,]*)$")
-			if choice then
-				SK.Session:Respond(sender, choice, tonumber(roll), "popup")
+			local choice, roll, rest = string.match(text, "^R,([^,]*),([^,]*),(.*)$")
+			if not choice then
+				choice, roll = string.match(text, "^R,([^,]*),([^,]*)$")
+				rest = ""
+			end
+			if choice and choice ~= "" then
+				local who, flag = string.match(rest or "", "^(.*),([01])$")
+				if not who then
+					who = rest or ""
+					flag = "0"
+				end
+				if who == "" then
+					who = sender
+				end
+				local source = flag == "1" and "change" or "popup"
+				SK.Session:Respond(who, choice, tonumber(roll), source)
 			end
 		end
 		return
@@ -421,7 +561,7 @@ function SK.Sync:BroadcastSettings()
 	end
 	local settings = SK.Settings:Get()
 	send(string.format(
-		"G,%s,%s,%s,%s,%s,%s,%s,%s",
+		"G,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
 		settings.bidDrop or "last",
 		tostring(settings.timer or 15),
 		tostring(settings.countdown or 5),
@@ -430,8 +570,58 @@ function SK.Sync:BroadcastSettings()
 		tostring(settings.autoQuality or 2),
 		SK.Settings:PackStatusRules(),
 		tostring(settings.awayMinutes or 10),
-		settings.announceBoss and "1" or "0"
+		settings.announceBoss and "1" or "0",
+		SK.Settings:PackListBehavior()
 	))
+end
+
+function SK.Sync:BroadcastPending()
+	if not SK.Session:IsOfficer() or not channel() then
+		return
+	end
+	local items = SK.Session:PendingItems()
+	local parts = {}
+	for i = 1, #items do
+		local id = tostring(items[i].itemID)
+		local value = items[i].link
+		if type(value) ~= "string" or not string.find(value, "|Hitem", 1, true) then
+			value = tostring(items[i].name or "")
+			value = string.gsub(value, "[,;|=]", " ")
+			if #value > 40 then
+				value = string.sub(value, 1, 40)
+			end
+		else
+			value = string.gsub(value, "[;\r\n]", "")
+		end
+		table.insert(parts, id .. "=" .. value)
+	end
+	local body = table.concat(parts, ";")
+	if #("P," .. body) <= 240 then
+		send("P," .. body)
+		return
+	end
+	self.pendingGen = (self.pendingGen or 0) + 1
+	local gen = self.pendingGen
+	local chunks = {}
+	local buf = ""
+	for i = 1, #parts do
+		local piece = parts[i]
+		if buf ~= "" and (#buf + 1 + #piece) > 200 then
+			table.insert(chunks, buf)
+			buf = piece
+		elseif buf == "" then
+			buf = piece
+		else
+			buf = buf .. ";" .. piece
+		end
+	end
+	if buf ~= "" or #chunks == 0 then
+		table.insert(chunks, buf)
+	end
+	local count = #chunks
+	for i = 1, count do
+		send(string.format("P,%d,%d,%d,%s", gen, i, count, chunks[i]))
+	end
 end
 
 function SK.Sync:BroadcastSession(reason)
@@ -474,11 +664,17 @@ function SK.Sync:BroadcastSession(reason)
 	send("V,clear,,,,,")
 end
 
-function SK.Sync:SendResponse(choice, roll)
+function SK.Sync:SendResponse(choice, roll, name, replaces)
 	if not channel() then
 		return
 	end
-	send(string.format("R,%s,%s", choice or "", roll and tostring(roll) or ""))
+	local who = name
+	if type(who) ~= "string" or who == "" then
+		who = SK.ShortName(UnitName("player") or "")
+	end
+	who = string.gsub(who, ",", " ")
+	local flag = replaces and "1" or "0"
+	send(string.format("R,%s,%s,%s,%s", choice or "", roll and tostring(roll) or "", who, flag))
 end
 
 function SK.Sync:BroadcastHistory(event)
@@ -520,7 +716,14 @@ function SK.Sync:BroadcastHistory(event)
 			event.delivered and "1" or "0",
 		}, "|")
 	end
-	send(payload)
+	send(payload .. "|" .. clean(event.raidId))
+end
+
+function SK.Sync:BroadcastRaid()
+	if not SK.Session:IsOfficer() or not channel() then
+		return
+	end
+	send("N," .. (SK.Session:RaidId() or ""))
 end
 
 function SK.Sync:BroadcastJoin(name, waiting)
@@ -543,11 +746,43 @@ SK.Events:On("SK_SETTINGS", function()
 	end
 end)
 
+local PENDING_REASONS = {
+	queue = true,
+	start = true,
+	rolloff = true,
+	close = true,
+	award = true,
+	cancel = true,
+	disenchant = true,
+}
+
 SK.Events:On("SK_SESSION", function(reason)
 	if reason == "start" or reason == "rolloff" or reason == "item" or reason == "close" or reason == "award" or reason == "cancel" or reason == "disenchant" then
 		SK.Sync:BroadcastSession(reason)
 	end
+	if reason == "raid" then
+		SK.Sync:BroadcastRaid()
+	end
+	if PENDING_REASONS[reason] then
+		SK.Sync:BroadcastPending()
+	end
 end)
+
+SK.Events:On("SK_LIST_CHANGED", function(action)
+	if action == "endraid" then
+		SK.Sync:BroadcastRaid()
+		SK.Sync:BroadcastPending()
+	end
+end)
+
+local function broadcastOpenLoot()
+	SK.Sync:BroadcastPending()
+end
+
+SK.Events:Register("LOOT_OPENED", broadcastOpenLoot)
+SK.Events:Register("LOOT_READY", broadcastOpenLoot)
+SK.Events:Register("LOOT_SLOT_CLEARED", broadcastOpenLoot)
+SK.Events:Register("LOOT_CLOSED", broadcastOpenLoot)
 
 SK.Events:On("SK_DELIVERED", function(id)
 	if SK.Session:IsOfficer() then

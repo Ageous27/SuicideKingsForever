@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Suicide Kings Forever
 ## Notes: Suicide Kings loot for WoW Forever
-## Version: 0.4.1
+## Version: 0.8.2
 ## SavedVariables: SKDB
 ## Author: Suicide Kings Forever
 ## X-Curse-Project-ID: 1778606
@@ -20,6 +20,7 @@ Rules/Priority.lua
 Rules/Placement.lua
 Rules/Reconcile.lua
 IO/Chat.lua
+IO/Preselect.lua
 IO/Sync.lua
 IO/Gargul.lua
 IO/Trade.lua
@@ -29,9 +30,11 @@ UI/List.lua
 UI/Import.lua
 UI/Reconcile.lua
 UI/Rolls.lua
+UI/LootRoll.lua
 UI/History.lua
 UI/Settings.lua
 UI/Popup.lua
+UI/Preselect.lua
 UI/LateJoin.lua
 UI/Gargul.lua
 UI/Minimap.lua
