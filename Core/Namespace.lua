@@ -1,7 +1,11 @@
 SK = SK or {}
 
+function SK.Secret(value)
+	return type(issecretvalue) == "function" and issecretvalue(value) and true or false
+end
+
 SK.TITLE = "Suicide Kings Forever"
-SK.VERSION = "0.8.2"
+SK.VERSION = "0.9.0"
 SK.PREFIX = "SKF1"
 
 SK.CLASSES = {
@@ -29,13 +33,16 @@ SK.CLASS_FILE = {
 }
 
 function SK.Trim(text)
-	if not text then
+	if SK.Secret(text) or not text then
 		return ""
 	end
 	return (tostring(text):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 function SK.ClassName(text)
+	if SK.Secret(text) then
+		return nil
+	end
 	local key = string.lower(SK.Trim(text))
 	if key == "" then
 		return nil
@@ -58,11 +65,14 @@ function SK.SurnameSeparator()
 end
 
 function SK.HasSurname(name)
-	return type(name) == "string" and string.find(name, SK.SurnameSeparator(), 1, true) and true or false
+	if SK.Secret(name) or type(name) ~= "string" then
+		return false
+	end
+	return string.find(name, SK.SurnameSeparator(), 1, true) and true or false
 end
 
 function SK.FirstName(name)
-	if type(name) ~= "string" or name == "" then
+	if SK.Secret(name) or type(name) ~= "string" or name == "" then
 		return ""
 	end
 	local sep = SK.SurnameSeparator()

@@ -10,7 +10,12 @@ local NEW_X, NEW_W = 208, 58
 local STATUS_X, STATUS_W = 274, 136
 local SHIFT_X, SHIFT_W = 416, 62
 local ROLLS_X, ROLLS_W = 484, 112
-local ROW_H = 24
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+local function rowHeight()
+	return modernOn() and 28 or 24
+end
 
 local summary = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 summary:SetPoint("TOPLEFT", 4, 0)
@@ -125,7 +130,7 @@ local function layoutColumns(lists)
 		local picked = viewListId == entry.id
 		local dim = viewListId and not picked
 		head:ClearAllPoints()
-		head:SetPoint("TOPLEFT", x, -46)
+		head:SetPoint("TOPLEFT", x, modernOn() and -18 or -46)
 		head:SetSize(colW - 2, 18)
 		head.text:SetText(entry.name)
 		if picked then
@@ -173,11 +178,12 @@ local function layoutColumns(lists)
 		listHeads[i]:Hide()
 	end
 	statusHead:ClearAllPoints()
-	statusHead:SetPoint("TOPLEFT", x, -48)
+	local headY = modernOn() and -18 or -48
+	statusHead:SetPoint("TOPLEFT", x, headY)
 	shiftHead:ClearAllPoints()
-	shiftHead:SetPoint("TOPLEFT", x + STATUS_W + 6, -48)
+	shiftHead:SetPoint("TOPLEFT", x + STATUS_W + 6, headY)
 	rollsHead:ClearAllPoints()
-	rollsHead:SetPoint("TOPLEFT", x + STATUS_W + SHIFT_W + 12, -48)
+	rollsHead:SetPoint("TOPLEFT", x + STATUS_W + SHIFT_W + 12, headY)
 	return {
 		colW = colW,
 		listX = NAME_W + 8,
@@ -230,14 +236,18 @@ local function ensureMenu()
 	menu = CreateFrame("Frame", "SKFReconcileStatus", UIParent, "BackdropTemplate")
 	menu:SetFrameStrata("TOOLTIP")
 	menu:SetClampedToScreen(true)
-	menu:SetBackdrop({
-		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-		tile = true,
-		tileSize = 32,
-		edgeSize = 24,
-		insets = { left = 6, right = 6, top = 6, bottom = 6 },
-	})
+	if modernOn() then
+		SK.Style:Panel(menu, true)
+	else
+		menu:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+			tile = true,
+			tileSize = 32,
+			edgeSize = 24,
+			insets = { left = 6, right = 6, top = 6, bottom = 6 },
+		})
+	end
 	menu.buttons = {}
 	menu:SetScript("OnUpdate", function(self)
 		if not self:IsShown() then
@@ -316,9 +326,14 @@ local function openMenu(anchor, rowFrame, kind)
 			button = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
 			popup.buttons[i] = button
 		end
-		button:SetSize(width, 20)
+		local rowH = modernOn() and 28 or 20
+		local step = modernOn() and 28 or 22
+		button:SetSize(width, rowH)
 		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 22)
+		button:SetPoint("TOPLEFT", 8, -8 - (i - 1) * step)
+		if modernOn() then
+			SK.Style:FlatButton(button, "quiet")
+		end
 		local choice = choices[i]
 		button:SetText(choice)
 		button:SetScript("OnClick", function()
@@ -329,7 +344,8 @@ local function openMenu(anchor, rowFrame, kind)
 	for i = #choices + 1, #popup.buttons do
 		popup.buttons[i]:Hide()
 	end
-	popup:SetSize(width + 16, 16 + #choices * 22)
+	local step = modernOn() and 28 or 22
+	popup:SetSize(width + 16, 16 + #choices * step)
 	popup.anchor = anchor
 	popup.down = true
 	popup:ClearAllPoints()
@@ -343,11 +359,18 @@ local showRemoveMenu
 local function rowButton(index)
 	local button = rows[index]
 	if button then
+		local height = rowHeight()
+		button:SetHeight(height)
+		button:ClearAllPoints()
+		button:SetPoint("TOPLEFT", 0, -((index - 1) * height))
+		if button.nameHit then
+			button.nameHit:SetHeight(height)
+		end
 		return button
 	end
 	button = CreateFrame("Frame", nil, content)
-	button:SetSize(ROLLS_X + ROLLS_W + 8, ROW_H)
-	button:SetPoint("TOPLEFT", 0, -((index - 1) * ROW_H))
+	button:SetSize(ROLLS_X + ROLLS_W + 8, rowHeight())
+	button:SetPoint("TOPLEFT", 0, -((index - 1) * rowHeight()))
 	button.bg = button:CreateTexture(nil, "BACKGROUND")
 	button.bg:SetAllPoints()
 	button.stripe = index % 2 == 0
@@ -361,7 +384,7 @@ local function rowButton(index)
 	end)
 	button.nameHit = CreateFrame("Button", nil, button)
 	button.nameHit:SetPoint("LEFT", NAME_X, 0)
-	button.nameHit:SetSize(NAME_W, ROW_H)
+	button.nameHit:SetSize(NAME_W, rowHeight())
 	button.nameHit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button.nameHit:SetScript("OnClick", function(self, mouseButton)
 		local row = self:GetParent()
@@ -597,8 +620,12 @@ cancelForm:SetText("Cancel")
 
 local function placeScroll(formOpen)
 	scroll:ClearAllPoints()
-	scroll:SetPoint("TOPLEFT", 0, -66)
-	scroll:SetPoint("BOTTOMRIGHT", -8, formOpen and 110 or 56)
+	scroll:SetPoint("TOPLEFT", 0, modernOn() and -40 or -66)
+	if modernOn() then
+		scroll:SetPoint("BOTTOMRIGHT", -8, formOpen and 56 or 28)
+	else
+		scroll:SetPoint("BOTTOMRIGHT", -8, formOpen and 110 or 56)
+	end
 end
 
 local function hideForm()
@@ -672,6 +699,39 @@ paint = function()
 	end
 	local layout = layoutColumns(lists)
 	local team = SK.Teams and SK.Teams:Team()
+	local projected = nil
+	if modernOn() and editable and team and SK.Rules and SK.Rules.Reconcile then
+		projected = {}
+		local function projectList(listId, people)
+			local stored = team.lists and team.lists[listId]
+			if not stored then
+				return {}
+			end
+			local copies = {}
+			for n = 1, #people do
+				local row = people[n]
+				local key = string.lower(row.name or "")
+				if stored.members and stored.members[key] then
+					copies[#copies + 1] = {
+						name = row.name,
+						pug = row.pug,
+						status = row.status,
+						position = stored.pos and stored.pos[key] or nil,
+					}
+				end
+			end
+			SK.Rules.Reconcile.DropNoCalls(copies)
+			local out = {}
+			for n = 1, #copies do
+				out[string.lower(copies[n].name or "")] = copies[n].position
+			end
+			return out
+		end
+		local people = SK.Saved:List()
+		for n = 1, #lists do
+			projected[lists[n].id] = projectList(lists[n].id, people)
+		end
+	end
 	local function paintCells(button, key)
 		button:SetWidth(layout.rollsX + ROLLS_W + 8)
 		for i = 1, #lists do
@@ -691,7 +751,12 @@ paint = function()
 			text:SetPoint("LEFT", layout.listX + (i - 1) * layout.colW, 0)
 			text:SetWidth(layout.colW - 2)
 			text:SetText(shown)
-			if viewListId == entry.id then
+			local nextPos = projected and projected[entry.id] and projected[entry.id][key]
+			local nowPos = stored and stored.members and stored.members[key] and stored.pos and stored.pos[key]
+			if modernOn() and editable and nextPos and nowPos and nextPos ~= nowPos then
+				text:SetText(tostring(nowPos) .. " → " .. tostring(nextPos))
+				text:SetTextColor(1, 0.82, 0)
+			elseif viewListId == entry.id then
 				text:SetTextColor(1, 0.82, 0)
 			elseif viewListId then
 				text:SetTextColor(0.45, 0.45, 0.45)
@@ -766,6 +831,13 @@ paint = function()
 		button.status:SetEnabled(editable and not row.pug)
 		button.shift:SetEnabled(editable and not row.pug)
 		button.rolls:SetEnabled(editable and true or false)
+		if modernOn() then
+			button.shift:SetShown(editable and not row.pug)
+			button.rolls:SetShown(editable)
+			SK.Style:FlatButton(button.status, "quiet")
+			SK.Style:FlatButton(button.shift, "quiet")
+			SK.Style:FlatButton(button.rolls, "quiet")
+		end
 		button:Show()
 		line = line + 1
 	end
@@ -808,7 +880,7 @@ paint = function()
 		line = line + 1
 	end
 	hideFrom(line)
-	content:SetHeight(math.max(ROW_H, (line - 1) * ROW_H))
+	content:SetHeight(math.max(rowHeight(), (line - 1) * rowHeight()))
 	local picked = selected and SK.List:Find(selected)
 	local canMove = editable and picked and not picked.pug
 	upBtn:SetShown(editable)
@@ -833,16 +905,32 @@ paint = function()
 		end
 		endRaidBtn:SetEnabled(pugs > 0)
 	end
+	if modernOn() then
+		statusHead:SetShown(true)
+		shiftHead:SetShown(editable)
+		rollsHead:SetShown(editable)
+	end
 	if not editable then
 		hideForm()
 		scroll:ClearAllPoints()
-		scroll:SetPoint("TOPLEFT", 0, -66)
+		scroll:SetPoint("TOPLEFT", 0, modernOn() and -40 or -66)
 		scroll:SetPoint("BOTTOMRIGHT", -8, officer and 28 or 4)
 	else
 		placeScroll(insertOpen or addOpen)
 	end
-	if editable then
+	if modernOn() and editable then
+		summary:SetText("Set status, then lock.")
+	elseif editable then
 		summary:SetText("Highlighted rows need a status. Lock still fills a blank in-raid name as Present and a blank missing name as Absent.")
+	elseif modernOn() then
+		local me = SK.ShortName(UnitName("player"))
+		local mine = SK.List:Find(me)
+		if mine then
+			local where = mine.position and tostring(mine.position) or "unseeded"
+			summary:SetText("You: " .. where .. "  ·  " .. (mine.class or ""))
+		else
+			summary:SetText("You are not on this list.")
+		end
 	elseif officer then
 		summary:SetText("The raid is locked. You can view each list. The team stays on this raid.")
 	else
@@ -862,7 +950,7 @@ end
 scroll:SetScript("OnMouseWheel", function(self, delta)
 	hideMenu()
 	local maxScroll = math.max(0, content:GetHeight() - self:GetHeight())
-	local nextValue = math.min(maxScroll, math.max(0, self:GetVerticalScroll() - delta * ROW_H))
+	local nextValue = math.min(maxScroll, math.max(0, self:GetVerticalScroll() - delta * rowHeight()))
 	self:SetVerticalScroll(nextValue)
 end)
 
@@ -961,3 +1049,53 @@ function SK.UI.HideReconcile()
 	GameTooltip:Hide()
 	panel:Hide()
 end
+
+local reconcileMoved = {}
+local reconcileReady = false
+local function takeReconcile(widget)
+	if widget and not widget.skfCap then
+		SK.Style:Capture(widget)
+		reconcileMoved[#reconcileMoved + 1] = widget
+	end
+end
+local function applyReconcile()
+	if not reconcileReady then
+		takeReconcile(form)
+		takeReconcile(formLabel)
+		takeReconcile(addBtn)
+		takeReconcile(insertBtn)
+		takeReconcile(upBtn)
+		takeReconcile(downBtn)
+		takeReconcile(bottomBtn)
+		takeReconcile(lockBtn)
+		takeReconcile(endRaidBtn)
+		takeReconcile(commit)
+		takeReconcile(cancelForm)
+		takeReconcile(summary)
+		reconcileReady = true
+	end
+	local on = modernOn()
+	if not on or not SK.Style then
+		SK.Style.parkedOn = false
+		SK.Style:ReleaseParked(reconcileMoved)
+		if panel:IsShown() then
+			paint()
+		end
+		return
+	end
+	SK.Style.parkedOn = true
+	SK.Style:MirrorHere(addBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(insertBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(upBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(downBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(bottomBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(lockBtn, "primary", reconcileMoved)
+	SK.Style:MirrorHere(endRaidBtn, "quiet", reconcileMoved)
+	SK.Style:MirrorHere(commit, "primary", reconcileMoved)
+	SK.Style:MirrorHere(cancelForm, "quiet", reconcileMoved)
+	if panel:IsShown() then
+		paint()
+	end
+end
+applyReconcile()
+SK.UI:RegisterChrome(applyReconcile)

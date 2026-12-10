@@ -1,8 +1,44 @@
 SK = SK or {}
 SK.Settings = SK.Settings or {}
 
+local CHARACTER_FIELDS = {
+	opacity = true,
+	minimapShown = true,
+}
+
 function SK.Settings:Get()
-	return SK.Saved:Settings()
+	local shared = SK.Saved:Settings()
+	return setmetatable({}, {
+		__index = function(_, key)
+			if CHARACTER_FIELDS[key] then
+				local row = SK.Saved:Character()
+				if key == "opacity" then
+					local alpha = tonumber(row.opacity)
+					if not alpha then
+						alpha = 0.95
+					end
+					return alpha
+				end
+				if row.minimapShown == nil then
+					return true
+				end
+				return row.minimapShown and true or false
+			end
+			return shared[key]
+		end,
+		__newindex = function(_, key, value)
+			if CHARACTER_FIELDS[key] then
+				local row = SK.Saved:Character()
+				if key == "opacity" then
+					row.opacity = value
+				else
+					row.minimapShown = value and true or false
+				end
+				return
+			end
+			shared[key] = value
+		end,
+	})
 end
 
 function SK.Settings:BidDropLabel()
@@ -326,6 +362,7 @@ function SK.Settings:Reset()
 	end
 	settings.opacity = 0.95
 	settings.minimapShown = true
+	settings.modernUI = true
 	if SK.UI and SK.UI.ResetLayout then
 		SK.UI:ResetLayout()
 	end

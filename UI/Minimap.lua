@@ -87,16 +87,29 @@ menu:SetFrameStrata("TOOLTIP")
 menu:SetClampedToScreen(true)
 menu:EnableMouse(true)
 menu:Hide()
-menu:SetBackdrop({
-	bgFile = "Interface\\Buttons\\WHITE8X8",
-	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-	tile = true,
-	tileSize = 8,
-	edgeSize = 12,
-	insets = { left = 3, right = 3, top = 3, bottom = 3 },
-})
-menu:SetBackdropColor(0.05, 0.05, 0.05, 0.96)
-menu:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+local function applyMinimapMenu()
+	if modernOn() and SK.Style then
+		SK.Style:Panel(menu, true)
+		menu:SetBackdropColor(0.13, 0.13, 0.14, 0.98)
+	else
+		menu.skfModern = false
+		menu:SetBackdrop({
+			bgFile = "Interface\\Buttons\\WHITE8X8",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true,
+			tileSize = 8,
+			edgeSize = 12,
+			insets = { left = 3, right = 3, top = 3, bottom = 3 },
+		})
+		menu:SetBackdropColor(0.05, 0.05, 0.05, 0.96)
+		menu:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
+	end
+end
+applyMinimapMenu()
+SK.UI:RegisterChrome(applyMinimapMenu)
 menu.buttons = {}
 
 local function onMinimap()
@@ -117,17 +130,18 @@ local function place(angle)
 end
 
 local function savedAngle()
-	if type(SKDB) == "table" and type(SKDB.minimapAngle) == "number" then
-		return SKDB.minimapAngle
+	local row = SK.Saved and SK.Saved.Character and SK.Saved:Character()
+	if row and type(row.minimapAngle) == "number" then
+		return row.minimapAngle
 	end
 	return 225
 end
 
 local function wantsButton()
-	if type(SKDB) ~= "table" or type(SKDB.settings) ~= "table" then
+	if not SK.Settings or not SK.Settings.Get then
 		return true
 	end
-	return SKDB.settings.minimapShown ~= false
+	return SK.Settings:Get().minimapShown ~= false
 end
 
 local function applyVisibility()
@@ -159,7 +173,7 @@ local function menuItem(index)
 		return row
 	end
 	row = CreateFrame("Button", nil, menu)
-	row:SetHeight(20)
+	row:SetHeight(modernOn() and 28 or 20)
 	row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	row.text:SetPoint("LEFT", 8, 0)
 	row.text:SetPoint("RIGHT", -8, 0)
@@ -202,7 +216,7 @@ local function showMenu()
 		local row = menuItem(i)
 		row:SetWidth(width)
 		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * (modernOn() and 28 or 22))
 		row.text:SetText(entry.label)
 		row.text:SetTextColor(1, 1, 1)
 		row.hi:Hide()
@@ -228,7 +242,7 @@ local function showMenu()
 	for i = #shown + 1, #menu.buttons do
 		menu.buttons[i]:Hide()
 	end
-	menu:SetSize(width + 8, 8 + #shown * 22)
+	menu:SetSize(width + 8, 8 + #shown * (modernOn() and 28 or 22))
 	menu.arming = true
 	menu:ClearAllPoints()
 	menu:SetPoint("TOPRIGHT", button, "TOPLEFT", -4, 0)
@@ -303,7 +317,9 @@ button:SetScript("OnDragStart", function(self)
 		end
 		local angle = cursorAngle()
 		place(angle)
-		if type(SKDB) == "table" then
+		if type(SKDB) == "table" and SK.Saved and SK.Saved.Character then
+			local row = SK.Saved:Character()
+			row.minimapAngle = angle
 			SKDB.minimapAngle = angle
 		end
 	end)

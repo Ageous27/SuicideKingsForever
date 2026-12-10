@@ -1816,16 +1816,15 @@ function SK.Teams:ApplyPieces(parts, lockedFallback, forRaider)
 		end
 	end
 	finish()
-	local received = #builtOrder > 0
+	local mentioned = {}
+	for i = 1, #builtOrder do
+		mentioned[builtOrder[i]] = true
+	end
 	if forRaider then
 		builtOrder, built = keepRaider(builtOrder, built)
 	end
-	if #builtOrder == 0 and not (forRaider and received) then
-		return
-	end
 	local db = bank()
-	local viewing = db.team
-	local viewingList = db.list
+	local removed = false
 	if forRaider then
 		local keep = {}
 		for i = 1, #builtOrder do
@@ -1833,12 +1832,32 @@ function SK.Teams:ApplyPieces(parts, lockedFallback, forRaider)
 		end
 		for i = #db.teamOrder, 1, -1 do
 			local id = db.teamOrder[i]
-			if not keep[id] then
+			if mentioned[id] and not keep[id] then
 				table.remove(db.teamOrder, i)
 				db.teams[id] = nil
+				removed = true
 			end
 		end
 	end
+	if #builtOrder == 0 then
+		if removed then
+			if not db.teams[db.team] then
+				db.team = db.teamOrder[1]
+				local team = db.team and db.teams[db.team]
+				db.list = team and team.listOrder[1] or nil
+			end
+			self:Materialize()
+			if SK.List then
+				SK.List:RebuildIndex()
+			end
+			if SK.Events then
+				SK.Events:Fire("SK_LIST_CHANGED", "snapshot")
+			end
+		end
+		return
+	end
+	local viewing = db.team
+	local viewingList = db.list
 	for i = 1, #builtOrder do
 		local id = builtOrder[i]
 		local known = false

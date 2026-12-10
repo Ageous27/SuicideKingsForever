@@ -4,7 +4,7 @@ SK.Item = SK.Item or {}
 local requested = {}
 
 local function itemString(text)
-	if type(text) ~= "string" then
+	if SK.Secret(text) or type(text) ~= "string" then
 		return nil
 	end
 	return string.match(text, "item:[%d:%-]+")
@@ -28,11 +28,28 @@ local function request(id)
 	end
 end
 
+local function plainString(value)
+	if SK.Secret(value) or type(value) ~= "string" or value == "" then
+		return nil
+	end
+	return value
+end
+
 function SK.Item.Describe(text)
+	if SK.Secret(text) then
+		return {
+			itemID = nil,
+			name = nil,
+			link = nil,
+			icon = nil,
+			quality = nil,
+			slot = nil,
+		}
+	end
 	local raw = text or ""
 	local id = itemID(raw)
 	local str = itemString(raw)
-	local bracket = string.match(raw, "%[(.-)%]")
+	local bracket = type(raw) == "string" and string.match(raw, "%[(.-)%]") or nil
 	local name, link, icon, quality
 	if id and C_Item and C_Item.GetItemNameByID then
 		name = C_Item.GetItemNameByID(id)
@@ -60,7 +77,8 @@ function SK.Item.Describe(text)
 		icon = icon or infoIcon
 		quality = quality or infoQuality
 	end
-	name = name or bracket
+	name = plainString(name) or plainString(bracket)
+	link = plainString(link)
 	if not link and name and str then
 		local hex = "ffffffff"
 		if GetItemQualityColor and quality then
@@ -71,7 +89,7 @@ function SK.Item.Describe(text)
 		end
 		link = "|c" .. hex .. "|H" .. str .. "|h[" .. name .. "]|h|r"
 	end
-	if string.find(raw, "|Hitem", 1, true) and string.find(raw, "%[") then
+	if type(raw) == "string" and string.find(raw, "|Hitem", 1, true) and string.find(raw, "%[") then
 		link = raw
 	end
 	if id and not name then
@@ -126,12 +144,16 @@ function SK.Item.Slot(id)
 		local _, _, _, _, _, _, _, _, loc = C_Item.GetItemInfo(id)
 		equip = loc
 	end
-	if (not equip or equip == "") and GetItemInfo then
+	if not plainString(equip) and GetItemInfo then
 		local _, _, _, _, _, _, _, _, loc = GetItemInfo(id)
 		equip = loc
 	end
-	if (not equip or equip == "") and C_Item and C_Item.RequestLoadItemDataByID then
+	if not plainString(equip) and C_Item and C_Item.RequestLoadItemDataByID then
 		C_Item.RequestLoadItemDataByID(id)
+	end
+	equip = plainString(equip)
+	if not equip then
+		return nil
 	end
 	return EQUIP[equip]
 end

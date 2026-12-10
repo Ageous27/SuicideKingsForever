@@ -1,6 +1,20 @@
 local frame = SK.UI:CreateWindow("rolls", "Rolls")
-frame:SetSize(576, 400)
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+frame:SetSize(modernOn() and 640 or 576, modernOn() and 360 or 400)
 local body = frame.body
+local function placeRollsBody()
+	body:ClearAllPoints()
+	if modernOn() then
+		body:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -28)
+		body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 8)
+	else
+		body:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -58)
+		body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 14)
+	end
+end
+placeRollsBody()
 
 local BOX = {
 	bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -35,19 +49,19 @@ end
 
 local left = CreateFrame("Frame", nil, body)
 left:SetPoint("TOPLEFT", 0, 0)
-left:SetPoint("BOTTOMLEFT", 0, 62)
+left:SetPoint("BOTTOMLEFT", 0, 50)
 left:SetWidth(200)
 
 local waitingBox = sectionBox(left)
-waitingBox:SetPoint("TOPLEFT", 0, 0)
-waitingBox:SetPoint("TOPRIGHT", 0, 0)
-waitingBox:SetHeight(150)
+waitingBox:SetPoint("TOPLEFT", left, "TOPLEFT", 0, 0)
+waitingBox:SetPoint("TOPRIGHT", left, "TOPRIGHT", 0, 0)
+waitingBox:SetPoint("BOTTOM", left, "CENTER", 0, 12)
 if waitingBox.SetClipsChildren then
 	waitingBox:SetClipsChildren(true)
 end
 local clearWaitingBtn = CreateFrame("Button", nil, waitingBox, "UIPanelButtonTemplate")
-clearWaitingBtn:SetSize(86, 18)
-clearWaitingBtn:SetPoint("TOPRIGHT", -6, -5)
+clearWaitingBtn:SetSize(78, 16)
+clearWaitingBtn:SetPoint("TOPRIGHT", -4, -2)
 clearWaitingBtn:SetText("Remove all")
 if clearWaitingBtn.SetNormalFontObject and GameFontHighlightSmall then
 	clearWaitingBtn:SetNormalFontObject(GameFontHighlightSmall)
@@ -56,16 +70,16 @@ if clearWaitingBtn.SetFrameLevel then
 	clearWaitingBtn:SetFrameLevel((waitingBox:GetFrameLevel() or 0) + 5)
 end
 local waitingTitle = waitingBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-waitingTitle:SetPoint("TOPLEFT", 10, -8)
+waitingTitle:SetPoint("TOPLEFT", 6, -3)
 waitingTitle:SetPoint("RIGHT", clearWaitingBtn, "LEFT", -4, 0)
 waitingTitle:SetJustifyH("LEFT")
 waitingTitle:SetText("Waiting")
 local waitingScroll, waitingContent = scrollArea(waitingBox)
-waitingScroll:SetPoint("TOPLEFT", 8, -28)
-waitingScroll:SetPoint("BOTTOMRIGHT", -10, 8)
+waitingScroll:SetPoint("TOPLEFT", 4, -16)
+waitingScroll:SetPoint("BOTTOMRIGHT", -4, 3)
 
 local addRow = CreateFrame("Frame", nil, left)
-addRow:SetHeight(26)
+addRow:SetHeight(22)
 addRow:SetPoint("BOTTOMLEFT", left, "BOTTOMLEFT", 0, 0)
 addRow:SetPoint("BOTTOMRIGHT", left, "BOTTOMRIGHT", 0, 0)
 
@@ -87,38 +101,41 @@ linkBox:SetScript("OnTextChanged", function(self)
 end)
 
 local tradeBox = sectionBox(left)
-tradeBox:SetPoint("TOPLEFT", waitingBox, "BOTTOMLEFT", 0, -8)
-tradeBox:SetPoint("BOTTOMRIGHT", addRow, "TOPRIGHT", 0, 8)
+tradeBox:SetPoint("TOPLEFT", waitingBox, "BOTTOMLEFT", 0, -4)
+tradeBox:SetPoint("BOTTOMRIGHT", addRow, "TOPRIGHT", 0, 2)
 if tradeBox.SetClipsChildren then
 	tradeBox:SetClipsChildren(true)
 end
 local tradeTitle = tradeBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-tradeTitle:SetPoint("TOPLEFT", 10, -8)
+tradeTitle:SetPoint("TOPLEFT", 6, -3)
 tradeTitle:SetText("Needs Trade")
 local tradeScroll, tradeContent = scrollArea(tradeBox)
-tradeScroll:SetPoint("TOPLEFT", 8, -28)
-tradeScroll:SetPoint("BOTTOMRIGHT", -10, 8)
+tradeScroll:SetPoint("TOPLEFT", 4, -16)
+tradeScroll:SetPoint("BOTTOMRIGHT", -4, 3)
 
 local right = CreateFrame("Frame", nil, body)
-right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
-right:SetPoint("BOTTOMRIGHT", 0, 78)
+right:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0)
+right:SetPoint("BOTTOMRIGHT", 0, 50)
 
 local icon = right:CreateTexture(nil, "ARTWORK")
 icon:SetSize(36, 36)
 icon:SetPoint("TOPLEFT", 0, 0)
 icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+icon:Hide()
 
 local liveName = right:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 liveName:SetPoint("LEFT", icon, "RIGHT", 8, 6)
 liveName:SetPoint("RIGHT", right, "RIGHT", -90, 0)
 liveName:SetJustifyH("LEFT")
-liveName:SetText("No live item")
+liveName:SetText("")
+liveName:Hide()
 
 local liveHit = CreateFrame("Button", nil, right)
 liveHit:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, 0)
 liveHit:SetPoint("RIGHT", right, "RIGHT", -96, 0)
 liveHit:SetHeight(36)
 liveHit:RegisterForClicks("LeftButtonUp")
+liveHit:Hide()
 
 local bookBtn = CreateFrame("Button", nil, right)
 bookBtn:SetSize(22, 22)
@@ -153,13 +170,15 @@ timerText:SetText("")
 
 local awardBtn = CreateFrame("Button", nil, right, "UIPanelButtonTemplate")
 awardBtn:SetSize(90, 22)
-awardBtn:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -4)
+awardBtn:SetPoint("TOPLEFT", right, "TOPLEFT", 0, 0)
 awardBtn:SetText("Award")
 
 local deBtn = CreateFrame("Button", nil, right, "UIPanelButtonTemplate")
 deBtn:SetSize(110, 22)
-deBtn:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, -40)
+deBtn:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, 0)
 deBtn:SetText("Disenchant")
+bookBtn:ClearAllPoints()
+bookBtn:SetPoint("RIGHT", deBtn, "LEFT", -6, 0)
 
 local ROLL_COLS = {
 	{ field = "num", text = "#", x = 2, w = 16 },
@@ -171,7 +190,7 @@ local ROLL_COLS = {
 }
 
 local headerRow = CreateFrame("Frame", nil, right)
-headerRow:SetPoint("TOPLEFT", awardBtn, "BOTTOMLEFT", 0, -6)
+headerRow:SetPoint("TOPLEFT", awardBtn, "BOTTOMLEFT", 0, -2)
 headerRow:SetPoint("RIGHT", right, "RIGHT", 0, 0)
 headerRow:SetHeight(14)
 for i = 1, #ROLL_COLS do
@@ -184,11 +203,11 @@ for i = 1, #ROLL_COLS do
 end
 
 local liveBox = sectionBox(right)
-liveBox:SetPoint("TOPLEFT", headerRow, "BOTTOMLEFT", -4, -4)
+liveBox:SetPoint("TOPLEFT", headerRow, "BOTTOMLEFT", 0, -2)
 liveBox:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", 0, 0)
 local liveScroll, liveContent = scrollArea(liveBox)
-liveScroll:SetPoint("TOPLEFT", 6, -6)
-liveScroll:SetPoint("BOTTOMRIGHT", -8, 6)
+liveScroll:SetPoint("TOPLEFT", 3, -2)
+liveScroll:SetPoint("BOTTOMRIGHT", -3, 2)
 
 local note = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 note:SetPoint("BOTTOMLEFT", 4, 28)
@@ -406,6 +425,14 @@ local function responseButton(index)
 	button.strike:SetPoint("LEFT", 4, 0)
 	button.strike:SetPoint("RIGHT", -8, 0)
 	button.strike:Hide()
+	if modernOn() then
+		button.mark = button:CreateTexture(nil, "OVERLAY")
+		button.mark:SetWidth(2)
+		button.mark:SetPoint("TOPLEFT", 0, -1)
+		button.mark:SetPoint("BOTTOMLEFT", 0, 1)
+		button.mark:SetColorTexture(1, 0.82, 0, 1)
+		button.mark:Hide()
+	end
 	liveButtons[index] = button
 	return button
 end
@@ -879,8 +906,17 @@ function refresh()
 		local many = SK.Teams and #SK.Teams:Lists() > 1
 		local listLabel = many and item.listName or ""
 		button.label:ClearAllPoints()
-		button.label:SetPoint("LEFT", 6, 0)
+		button.label:SetPoint("LEFT", modernOn() and 20 or 6, 0)
 		button.label:SetPoint("RIGHT", -6, 0)
+		if modernOn() then
+			if not button.icon then
+				button.icon = button:CreateTexture(nil, "ARTWORK")
+				button.icon:SetSize(16, 16)
+				button.icon:SetPoint("LEFT", 0, 0)
+			end
+			button.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+			button.icon:Show()
+		end
 		if listLabel and listLabel ~= "" then
 			button.label:SetText(SK.Item.ChatLink(item) .. "   " .. listLabel)
 		else
@@ -914,8 +950,17 @@ function refresh()
 		local button = lineButton(tradeButtons, tradeContent, i, 220)
 		button.entry = item
 		button.label:ClearAllPoints()
-		button.label:SetPoint("LEFT", 6, 0)
+		button.label:SetPoint("LEFT", modernOn() and 20 or 6, 0)
 		button.label:SetPoint("RIGHT", -6, 0)
+		if modernOn() then
+			if not button.icon then
+				button.icon = button:CreateTexture(nil, "ARTWORK")
+				button.icon:SetSize(16, 16)
+				button.icon:SetPoint("LEFT", 0, 0)
+			end
+			button.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+			button.icon:Show()
+		end
 		button.label:SetText(SK.Item.ChatLink(item) .. "    " .. (item.winner or ""))
 		button.label:SetTextColor(1, 1, 1)
 		paint(button, false)
@@ -939,15 +984,49 @@ function refresh()
 	local live = SK.Session:Live()
 	local collecting = live and (live.state == "open" or live.state == "rolloff")
 	local chosen = SK.Session:Chosen()
+	local function placeLiveChrome(showing)
+		local function pin(widget, point, rel, relPoint, x, y)
+			widget:ClearAllPoints()
+			widget:SetPoint(point, rel, relPoint, x, y)
+			if widget.skfMirror then
+				widget.skfMirror:ClearAllPoints()
+				widget.skfMirror:SetPoint(point, rel, relPoint, x, y)
+			end
+		end
+		if showing then
+			icon:Show()
+			liveName:Show()
+			liveHit:Show()
+			pin(awardBtn, "TOPLEFT", icon, "BOTTOMLEFT", 0, -2)
+			pin(deBtn, "TOPRIGHT", right, "TOPRIGHT", 0, -38)
+			pin(bookBtn, "TOPRIGHT", right, "TOPRIGHT", 0, -2)
+			if frame.rollLine and modernOn() then
+				frame.rollLine:Show()
+			end
+		else
+			icon:Hide()
+			liveName:Hide()
+			liveName:SetText("")
+			liveHit:Hide()
+			pin(awardBtn, "TOPLEFT", right, "TOPLEFT", 0, 0)
+			pin(deBtn, "TOPRIGHT", right, "TOPRIGHT", 0, 0)
+			pin(bookBtn, "RIGHT", deBtn, "LEFT", -6, 0)
+			if frame.rollLine then
+				frame.rollLine:Hide()
+			end
+		end
+	end
 	if not live then
-		icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+		placeLiveChrome(false)
 		liveHit.entry = nil
-		liveName:SetTextColor(1, 0.82, 0)
-		liveName:SetText("No live item")
 		timerText:SetText("")
+		if frame.listName then
+			frame.listName:SetText("")
+		end
 		hideFrom(liveButtons, 1)
 		liveContent:SetHeight(18)
 	else
+		placeLiveChrome(true)
 		icon:SetTexture(live.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 		liveHit.entry = live
 		liveName:SetTextColor(1, 1, 1)
@@ -985,6 +1064,9 @@ function refresh()
 			local mustRoll = row.choice == "Bid" and not row.roll and not duplicate and (row.unseeded or SK.Session:PugInRaid())
 			button.num:SetText(tostring(i))
 			button.name:SetText(row.name .. SK.Session:PlusSuffix(row.name))
+			if button.mark then
+				button.mark:Hide()
+			end
 			if row.noRoll then
 				button.num:SetTextColor(0.6, 0.6, 0.6)
 				button.response:SetText("-")
@@ -1041,6 +1123,9 @@ function refresh()
 				button.result:SetTextColor(1, 0.2, 0.2)
 			end
 			paint(button, (not duplicate) and chosen and chosen.name == row.name, mustRoll)
+			if button.mark then
+				button.mark:SetShown((not duplicate) and chosen and chosen.name == row.name and true or false)
+			end
 			button:SetScript("OnClick", function()
 				if duplicate then
 					return
@@ -1060,7 +1145,17 @@ function refresh()
 		if listLabel == "" then
 			listLabel = nil
 		end
-		if collecting then
+		if modernOn() then
+			local remain = math.max(0, math.ceil((live.endsAt or 0) - time()))
+			if frame.listName then
+				frame.listName:SetText(live.listName or "")
+			end
+			if collecting then
+				timerText:SetText(remain .. "s")
+			else
+				timerText:SetText("closed")
+			end
+		elseif collecting then
 			local remain = math.max(0, math.ceil((live.endsAt or 0) - time()))
 			if listLabel then
 				timerText:SetText(listLabel .. "  " .. remain .. "s")
@@ -1093,14 +1188,16 @@ function refresh()
 		note:SetText(sentence)
 	elseif needsList then
 		note:SetText("Right-click the item and pick a list.")
-	else
-		local sessionNote = SK.Session:Note()
-		if sessionNote ~= "" then
-			note:SetText(sessionNote)
 		else
-			note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a Waiting row, then click Award or Remove.")
+			local sessionNote = SK.Session:Note()
+			if sessionNote ~= "" then
+				note:SetText(sessionNote)
+			elseif modernOn() then
+				note:SetText("")
+			else
+				note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a Waiting row, then click Award or Remove.")
+			end
 		end
-	end
 	startBtn:SetEnabled(officer and not live and selectedItem ~= nil and not needsList)
 	endBtn:SetEnabled(officer and collecting and true or false)
 	awardBtn:SetEnabled(officer and live and not collecting and chosen ~= nil and true or false)
@@ -1108,6 +1205,21 @@ function refresh()
 	cancelBtn:SetEnabled(officer and live and not collecting and true or false)
 	lockBtn:SetEnabled(officer and not SK.Session:IsLocked() and true or false)
 	blockCheck:SetChecked(SK.Gargul and SK.Gargul:BlockRollOff() and true or false)
+	if modernOn() and SK.Style then
+		local awardOn = officer and live and not collecting and chosen ~= nil
+		SK.Style:FlatButton(awardBtn, awardOn and "primary" or "quiet")
+		SK.Style:FlatButton(startBtn, "quiet")
+		SK.Style:FlatButton(deBtn, "quiet")
+		SK.Style:FlatButton(cancelBtn, "quiet")
+		SK.Style:FlatButton(endBtn, "quiet")
+		SK.Style:FlatButton(lockBtn, "quiet")
+		if frame.historyBtn then
+			SK.Style:FlatButton(frame.historyBtn, "quiet")
+		end
+		if clearWaitingBtn then
+			SK.Style:FlatButton(clearWaitingBtn, "quiet")
+		end
+	end
 end
 
 startBtn:SetScript("OnClick", function()
@@ -1138,31 +1250,115 @@ lockBtn:SetScript("OnClick", function()
 	refresh()
 end)
 
+local function acceptClearWaiting()
+	local err = SK.Session:ClearWaiting()
+	if err then
+		message = err
+	else
+		message = ""
+	end
+	hideRemoveMenu()
+	refresh()
+end
+
 StaticPopupDialogs["SKF_CLEAR_WAITING"] = {
 	text = "Remove all items from Waiting?",
 	button1 = "Remove all",
 	button2 = "Cancel",
-	OnAccept = function()
-		local err = SK.Session:ClearWaiting()
-		if err then
-			message = err
-		else
-			message = ""
-		end
-		hideRemoveMenu()
-		refresh()
-	end,
+	OnAccept = acceptClearWaiting,
 	timeout = 0,
 	whileDead = true,
 	hideOnEscape = true,
 	preferredIndex = 3,
 }
+
+local function dropSpecial(name)
+	if not name or not UISpecialFrames then
+		return
+	end
+	for i = #UISpecialFrames, 1, -1 do
+		if UISpecialFrames[i] == name then
+			table.remove(UISpecialFrames, i)
+		end
+	end
+end
+
+local function showClearAsk()
+	local ask = frame.clearAsk
+	if not ask then
+		ask = CreateFrame("Frame", "SKFClearWaiting", frame, "BackdropTemplate")
+		ask:SetSize(320, 118)
+		ask:EnableMouse(true)
+		ask:SetFrameStrata("FULLSCREEN_DIALOG")
+		ask:SetClampedToScreen(true)
+		local text = ask:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		text:SetPoint("TOPLEFT", 16, -18)
+		text:SetPoint("TOPRIGHT", -16, -18)
+		text:SetJustifyH("CENTER")
+		text:SetText("Remove all items from Waiting?")
+		ask.text = text
+		local cancel = CreateFrame("Button", nil, ask)
+		cancel:SetSize(120, 22)
+		cancel:SetPoint("BOTTOMLEFT", 16, 16)
+		local cancelFace = cancel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		cancelFace:SetAllPoints()
+		cancel:SetFontString(cancelFace)
+		cancel:SetText("Cancel")
+		cancel:SetScript("OnClick", function()
+			ask:Hide()
+		end)
+		ask.cancel = cancel
+		local accept = CreateFrame("Button", nil, ask)
+		accept:SetSize(140, 22)
+		accept:SetPoint("BOTTOMRIGHT", -16, 16)
+		local acceptFace = accept:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		acceptFace:SetAllPoints()
+		accept:SetFontString(acceptFace)
+		accept:SetText("Remove all")
+		accept:SetScript("OnClick", function()
+			ask:Hide()
+			acceptClearWaiting()
+		end)
+		ask.accept = accept
+		ask:SetScript("OnShow", function(self)
+			dropSpecial(self:GetName())
+			tinsert(UISpecialFrames, self:GetName())
+		end)
+		ask:SetScript("OnHide", function(self)
+			dropSpecial(self:GetName())
+		end)
+		frame.clearAsk = ask
+	end
+	if SK.Style then
+		SK.Style:Panel(ask, true)
+		SK.Style:FlatButton(ask.cancel, "quiet")
+		SK.Style:FlatButton(ask.accept, "primary")
+	end
+	ask:SetFrameLevel((frame:GetFrameLevel() or 1) + 40)
+	ask:ClearAllPoints()
+	ask:SetPoint("CENTER", frame, "CENTER", 0, 40)
+	ask:Show()
+	ask:Raise()
+end
+
 clearWaitingBtn:SetScript("OnClick", function()
 	if not SK.Session:IsOfficer() or #SK.Session:Waiting() == 0 then
 		return
 	end
 	hideRemoveMenu()
+	if modernOn() and SK.Style then
+		showClearAsk()
+		return
+	end
 	StaticPopup_Show("SKF_CLEAR_WAITING")
+	for i = 1, 4 do
+		local popup = _G["StaticPopup" .. i]
+		if popup and popup.which == "SKF_CLEAR_WAITING" and popup:IsShown() then
+			popup:SetFrameStrata("FULLSCREEN_DIALOG")
+			popup:SetFrameLevel((frame:GetFrameLevel() or 1) + 40)
+			popup:Raise()
+		end
+	end
 end)
 
 local lastLink = ""
@@ -1192,6 +1388,12 @@ local function takeItem(link)
 end
 
 local function hideSplit()
+	if type(InCombatLockdown) == "function" then
+		local ok, locked = pcall(InCombatLockdown)
+		if not ok or (SK and SK.Secret and SK.Secret(locked)) or locked then
+			return
+		end
+	end
 	if StackSplitFrame and StackSplitFrame.Hide and StackSplitFrame.IsShown and StackSplitFrame:IsShown() then
 		StackSplitFrame:Hide()
 	end
@@ -1374,8 +1576,11 @@ local function hookItemClicks()
 			end
 			shiftIntoAddBox(linkFromButton(parent))
 			local function hideSplit()
-				if InCombatLockdown and InCombatLockdown() then
-					return
+				if type(InCombatLockdown) == "function" then
+					local ok, locked = pcall(InCombatLockdown)
+					if not ok or (SK and SK.Secret and SK.Secret(locked)) or locked then
+						return
+					end
 				end
 				if StackSplitFrame.Hide then
 					StackSplitFrame:Hide()
@@ -1493,6 +1698,116 @@ frame:SetScript("OnUpdate", function()
 	local live = SK.Session:Live()
 	if live and (live.state == "open" or live.state == "rolloff") then
 		local remain = math.max(0, math.ceil((live.endsAt or 0) - time()))
-		timerText:SetText("Timer " .. remain .. "s")
+		if modernOn() then
+			timerText:SetText(remain .. "s")
+			if frame.listName then
+				frame.listName:SetText(live.listName or "")
+			end
+		else
+			timerText:SetText("Timer " .. remain .. "s")
+		end
 	end
 end)
+
+local rollsMoved = {}
+local rollsReady = false
+local function takeRoll(widget)
+	if widget and not widget.skfCap then
+		SK.Style:Capture(widget)
+		rollsMoved[#rollsMoved + 1] = widget
+	end
+end
+local function applyRolls()
+	frame:SetSize(modernOn() and 640 or 576, modernOn() and 360 or 400)
+	placeRollsBody()
+	if not rollsReady then
+		takeRoll(waitingBox)
+		takeRoll(tradeBox)
+		takeRoll(liveBox)
+		takeRoll(left)
+		takeRoll(waitingTitle)
+		takeRoll(clearWaitingBtn)
+		takeRoll(waitingScroll)
+		takeRoll(addRow)
+		takeRoll(tradeTitle)
+		takeRoll(tradeScroll)
+		takeRoll(right)
+		takeRoll(icon)
+		takeRoll(liveName)
+		takeRoll(timerText)
+		takeRoll(bookBtn)
+		takeRoll(liveHit)
+		takeRoll(deBtn)
+		takeRoll(startBtn)
+		takeRoll(awardBtn)
+		takeRoll(cancelBtn)
+		takeRoll(headerRow)
+		takeRoll(liveScroll)
+		takeRoll(note)
+		takeRoll(endBtn)
+		takeRoll(lockBtn)
+		takeRoll(blockLabel)
+		takeRoll(blockCheck)
+		rollsReady = true
+	end
+	if not frame.rollLine then
+		local line = right:CreateTexture(nil, "ARTWORK")
+		line:SetColorTexture(1, 0.82, 0, 1)
+		line:SetSize(36, 2)
+		line:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -1)
+		line:Hide()
+		frame.rollLine = line
+		local seconds = right:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		seconds:SetWidth(48)
+		seconds:SetHeight(14)
+		seconds:SetJustifyH("RIGHT")
+		seconds:SetWordWrap(false)
+		seconds:SetTextColor(1, 0.82, 0)
+		seconds:SetPoint("RIGHT", bookBtn, "LEFT", -6, 0)
+		seconds:Hide()
+		frame.rollSeconds = seconds
+		if hooksecurefunc then
+			hooksecurefunc(timerText, "SetText", function(_, text)
+				if frame.rollSeconds then
+					frame.rollSeconds:SetText(text or "")
+				end
+			end)
+		end
+	end
+	if not modernOn() or not SK.Style then
+		SK.Style.parkedOn = false
+		SK.Style:ReleaseParked(rollsMoved)
+		frame.rollLine:Hide()
+		frame.rollSeconds:Hide()
+		timerText:Show()
+		if frame.historyBtn then
+			frame.historyBtn:Hide()
+		end
+		if frame.listName then
+			frame.listName:Hide()
+		end
+		if frame.clearAsk then
+			frame.clearAsk:Hide()
+		end
+		return
+	end
+	SK.Style.parkedOn = true
+	timerText:Hide()
+	if SK.Session and SK.Session:Live() then
+		frame.rollLine:Show()
+	else
+		frame.rollLine:Hide()
+	end
+	frame.rollSeconds:Show()
+	frame.rollSeconds:SetText(timerText:GetText() or "")
+	SK.Style:MirrorHere(startBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(endBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(awardBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(cancelBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(deBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(lockBtn, "quiet", rollsMoved)
+	SK.Style:MirrorHere(clearWaitingBtn, "quiet", rollsMoved)
+	return
+end
+applyRolls()
+SK.UI:RegisterChrome(applyRolls)

@@ -3,6 +3,7 @@ SK.Trade = SK.Trade or {}
 
 local placing = nil
 local bothAccepted = false
+local tradeCancelled = false
 local busy = false
 
 local function itemString(text)
@@ -50,20 +51,27 @@ local function note(text)
 end
 
 local function masterLootMethod()
-	if IsMasterLooter and IsMasterLooter() then
-		return true
+	if IsMasterLooter then
+		local ok, isMaster = pcall(IsMasterLooter)
+		if ok and not SK.Secret(isMaster) and isMaster == true then
+			return true
+		end
 	end
 	if C_PartyInfo and C_PartyInfo.GetLootMethod and Enum and Enum.LootMethod then
 		local ok, method = pcall(C_PartyInfo.GetLootMethod)
-		if ok and method == Enum.LootMethod.Masterlooter then
-			return true
-		end
-		if ok then
+		if ok and not SK.Secret(method) then
+			local masterEnum = Enum.LootMethod.Masterlooter
+			if not SK.Secret(masterEnum) and method == masterEnum then
+				return true
+			end
 			return false
 		end
 	end
 	if GetLootMethod then
-		return GetLootMethod() == "master"
+		local ok, method = pcall(GetLootMethod)
+		if ok and not SK.Secret(method) and method == "master" then
+			return true
+		end
 	end
 	return false
 end
@@ -175,7 +183,21 @@ local function findInTrade(entry)
 	end
 end
 
+local function inCombat()
+	if type(InCombatLockdown) ~= "function" then
+		return false
+	end
+	local ok, locked = pcall(InCombatLockdown)
+	if not ok or SK.Secret(locked) then
+		return true
+	end
+	return locked and true or false
+end
+
 local function pickup(bag, slot)
+	if inCombat() then
+		return
+	end
 	if C_Container and C_Container.PickupContainerItem then
 		C_Container.PickupContainerItem(bag, slot)
 	elseif PickupContainerItem then
@@ -198,11 +220,14 @@ local function releaseCursor(bag, slot)
 end
 
 local function placeInTrade(bag, slot, tradeSlot)
+	if inCombat() then
+		return false
+	end
 	pickup(bag, slot)
 	if not holding() then
 		return false
 	end
-	if not ClickTradeButton then
+	if not ClickTradeButton or inCombat() then
 		releaseCursor(bag, slot)
 		return false
 	end
@@ -358,6 +383,7 @@ local function onTradeShow()
 	tradeOpen = true
 	placing = {}
 	bothAccepted = false
+	tradeCancelled = false
 	busy = false
 	retry.tries = 0
 	retry.wait = 0
@@ -399,9 +425,10 @@ end
 
 local function finishTrade()
 	local rows = placing
-	local accepted = bothAccepted
+	local accepted = bothAccepted and not tradeCancelled
 	placing = nil
 	bothAccepted = false
+	tradeCancelled = false
 	busy = false
 	if not rows or #rows == 0 or not SK.Session then
 		return
@@ -414,7 +441,7 @@ local function finishTrade()
 				handedOver = accepted and not stillCarrying(row.itemID)
 			else
 				local still = countAt(row)
-				handedOver = still ~= nil and still < (row.count or 1)
+				handedOver = accepted and still ~= nil and still < (row.count or 1)
 			end
 			if handedOver then
 				SK.Session:MarkDelivered(row.id)
@@ -428,18 +455,33 @@ local function finishTrade()
 	end
 end
 
+local function plainLootLink(slot)
+	if type(GetLootSlotLink) ~= "function" then
+		return nil
+	end
+	local ok, link = pcall(GetLootSlotLink, slot)
+	if not ok or SK.Secret(link) or type(link) ~= "string" or link == "" then
+		return nil
+	end
+	return link
+end
+
 local function slotIsItem(slot)
-	if not GetLootSlotLink or not GetLootSlotLink(slot) then
+	if not plainLootLink(slot) then
 		return false
 	end
 	if not GetLootSlotType then
 		return true
 	end
-	local kind = GetLootSlotType(slot)
-	if LOOT_SLOT_ITEM and kind == LOOT_SLOT_ITEM then
+	local ok, kind = pcall(GetLootSlotType, slot)
+	if not ok or SK.Secret(kind) then
 		return true
 	end
-	return kind == 1
+	local itemKind = LOOT_SLOT_ITEM
+	if itemKind ~= nil and not SK.Secret(itemKind) then
+		return kind == itemKind
+	end
+	return true
 end
 
 local function playerCandidate(slot)
@@ -450,7 +492,7 @@ local function playerCandidate(slot)
 	local mine = SK.PersonName(name, second)
 	for index = 1, 40 do
 		local candidate = GetMasterLootCandidate(slot, index)
-		if not candidate or candidate == "" then
+		if SK.Secret(candidate) or type(candidate) ~= "string" or candidate == "" then
 			break
 		end
 		local theirs = SK.PersonName(candidate)
@@ -498,7 +540,7 @@ local function slotMatches(slot, entry)
 	if not slotIsItem(slot) then
 		return false
 	end
-	local link = GetLootSlotLink(slot)
+	local link = plainLootLink(slot)
 	if not link then
 		return false
 	end
@@ -589,11 +631,11 @@ function SK.Trade:GiveMasterLoot(entry, winner)
 		return false
 	end
 	local function exactSlot(slot)
-		local link = GetLootSlotLink(slot)
+		local link = plainLootLink(slot)
 		return link and exactString(link, entry) or false
 	end
 	local function idSlot(slot)
-		local link = GetLootSlotLink(slot)
+		local link = plainLootLink(slot)
 		return link and sameItemId(link, entry) and not exactString(link, entry) or false
 	end
 	if scan(exactSlot) then
@@ -617,16 +659,21 @@ function SK.Trade:GiveAllToSelf(skip)
 	local rows = {}
 	for slot = slots, 1, -1 do
 		if (not skip or not skip[slot]) and slotIsItem(slot) then
-			local link = GetLootSlotLink and GetLootSlotLink(slot)
+			local link = plainLootLink(slot)
 			local quality = nil
 			if GetLootSlotInfo then
 				local ok, _, _, _, fourth, fifth = pcall(GetLootSlotInfo, slot)
 				if ok then
-					if type(fifth) == "number" and fifth >= 0 and fifth <= 7 then
-						quality = fifth
-					elseif type(fourth) == "number" and fourth >= 0 and fourth <= 7 then
-						quality = fourth
+					local function qualityNumber(value)
+						if SK.Secret(value) or type(value) ~= "number" then
+							return nil
+						end
+						if value >= 0 and value <= 7 then
+							return value
+						end
+						return nil
 					end
+					quality = qualityNumber(fifth) or qualityNumber(fourth)
 				end
 			end
 			if giveSlot(slot, name) then
@@ -684,5 +731,6 @@ SK.Events:Register("TRADE_CLOSED", function()
 end)
 SK.Events:Register("TRADE_REQUEST_CANCEL", function()
 	bothAccepted = false
+	tradeCancelled = true
 end)
 SK.Events:Register("UI_ERROR_MESSAGE", onError)

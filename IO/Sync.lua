@@ -17,7 +17,15 @@ local function channel()
 	return "PARTY"
 end
 
-local function send(text)
+local BATCH_BURST = 4
+local BATCH_INTERVAL = 0.3
+local outbound = {}
+local batching = false
+local batch = nil
+local pump = CreateFrame("Frame")
+pump:Hide()
+
+local function rawSend(text)
 	local dest = channel()
 	if not dest or not C_ChatInfo or not C_ChatInfo.SendAddonMessage then
 		return
@@ -25,8 +33,68 @@ local function send(text)
 	C_ChatInfo.SendAddonMessage(PREFIX, text, dest)
 end
 
+local function send(text)
+	if batching then
+		table.insert(batch, text)
+		return
+	end
+	rawSend(text)
+end
+
+function SK.Sync:BeginBatch()
+	if batching then
+		return
+	end
+	batching = true
+	batch = {}
+end
+
+function SK.Sync:EndBatch()
+	if not batching then
+		return
+	end
+	batching = false
+	local rows = batch or {}
+	batch = nil
+	local first = BATCH_BURST
+	if first > #rows then
+		first = #rows
+	end
+	for i = 1, first do
+		rawSend(rows[i])
+	end
+	for i = first + 1, #rows do
+		table.insert(outbound, rows[i])
+	end
+	if #outbound > 0 then
+		pump.wait = 0
+		pump:Show()
+	end
+end
+
+function SK.Sync:Pump(elapsed)
+	if #outbound == 0 then
+		pump:Hide()
+		return 0
+	end
+	pump.wait = (pump.wait or 0) + (elapsed or 0)
+	if pump.wait < BATCH_INTERVAL then
+		return #outbound
+	end
+	pump.wait = 0
+	rawSend(table.remove(outbound, 1))
+	if #outbound == 0 then
+		pump:Hide()
+	end
+	return #outbound
+end
+
+pump:SetScript("OnUpdate", function(_, elapsed)
+	SK.Sync:Pump(elapsed)
+end)
+
 local function shortName(name)
-	if not name then
+	if SK.Secret(name) or type(name) ~= "string" or name == "" then
 		return ""
 	end
 	return string.match(name, "^([^%-]+)") or name
@@ -315,13 +383,17 @@ function SK.Sync:NoteVersion(name, version)
 end
 
 local function onAddon(prefix, text, _, sender)
+	if SK.Secret(prefix) or SK.Secret(text) then
+		return
+	end
 	if prefix ~= PREFIX or type(text) ~= "string" then
 		return
 	end
 	sender = shortName(sender)
 	local me = shortName(UnitName("player"))
+	local fromOfficer = SK.Session and SK.Session.SenderIsOfficer and SK.Session:SenderIsOfficer(sender)
 	if string.sub(text, 1, 2) == "H|" then
-		if sender ~= me then
+		if sender ~= me and fromOfficer then
 			local id, eventType, action, name, detail, roll, beforePos, afterPos = string.match(text, "^H|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
 			local delivered = string.match(text, "^H|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|([01])")
 			local teamId, teamName, listId, listName = string.match(text, "^H|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[01]|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
@@ -365,7 +437,7 @@ local function onAddon(prefix, text, _, sender)
 		return
 	end
 	if kind == "D" then
-		if sender ~= me then
+		if sender ~= me and fromOfficer then
 			local id = string.match(text, "^D,(.+)$")
 			if id and id ~= "" then
 				SK.History:MarkDelivered(id)
@@ -406,7 +478,7 @@ local function onAddon(prefix, text, _, sender)
 		return
 	end
 	if kind == "G" then
-		if sender ~= me and not SK.Session:IsOfficer() then
+		if sender ~= me and fromOfficer then
 			local drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss, listBehavior = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+),([01]),([ldbn][ldbn][ldbn])$")
 			if not drop then
 				drop, timer, countdown, disenchanter, autoAdd, autoQuality, statusRules, awayMinutes, announceBoss = string.match(text, "^G,([^,]+),([^,]+),([^,]+),([^,]*),([01]),(%d+),([^,]*),(%d+),([01])$")
@@ -430,7 +502,7 @@ local function onAddon(prefix, text, _, sender)
 		return
 	end
 	if kind == "V" then
-		if sender ~= me and not SK.Session:IsOfficer() then
+		if sender ~= me and fromOfficer then
 			local state, endsAt, tier, names, link = string.match(text, "^V,([^,]+),([^,]*),([^,]*),([^,]*),(.*)$")
 			if state == "clear" then
 				SK.Session:ApplyRemote("clear")
@@ -441,7 +513,7 @@ local function onAddon(prefix, text, _, sender)
 		return
 	end
 	if kind == "J" then
-		if sender ~= me and not SK.Session:IsOfficer() then
+		if sender ~= me and fromOfficer then
 			local waiting, name = string.match(text, "^J,([01]),(.+)$")
 			if name and name ~= "" then
 				SK.Session:SetBlocked(name, waiting == "1")
@@ -449,30 +521,35 @@ local function onAddon(prefix, text, _, sender)
 		end
 		return
 	end
+	if kind == "W" then
+		if sender ~= me and not SK.Session:IsOfficer() then
+			local endsAt, name, choice, detail, class = string.match(text, "^W,([^,]*),([^,]*),([^,]*),([^,]*),([^,]*)$")
+			if endsAt then
+				SK.Session:NoteLeader(endsAt, name, choice, detail, class)
+			end
+		end
+		return
+	end
 	if kind == "R" then
-		if sender ~= me and SK.Session:IsOfficer() then
+		if sender ~= me then
 			local choice, roll, rest = string.match(text, "^R,([^,]*),([^,]*),(.*)$")
 			if not choice then
 				choice, roll = string.match(text, "^R,([^,]*),([^,]*)$")
 				rest = ""
 			end
 			if choice and choice ~= "" then
-				local who, flag = string.match(rest or "", "^(.*),([01])$")
-				if not who then
-					who = rest or ""
+				local _, flag = string.match(rest or "", "^(.*),([01])$")
+				if not flag then
 					flag = "0"
 				end
-				if who == "" then
-					who = sender
-				end
 				local source = flag == "1" and "change" or "popup"
-				SK.Session:Respond(who, choice, tonumber(roll), source)
+				SK.Session:Respond(sender, choice, tonumber(roll), source)
 			end
 		end
 		return
 	end
 	if kind == "B" then
-		if sender == me or SK.Session:IsOfficer() then
+		if sender == me or not fromOfficer then
 			return
 		end
 		local token, index, count, locked, payload = string.match(text, "^B,([^,]+),(%d+),(%d+),([01]),(.*)$")
@@ -733,6 +810,49 @@ function SK.Sync:BroadcastJoin(name, waiting)
 	send("J," .. (waiting and "1" or "0") .. "," .. name)
 end
 
+function SK.Sync:BroadcastLeader()
+	if not SK.Session:IsOfficer() or not channel() then
+		return
+	end
+	local live = SK.Session:Live()
+	if not live or (live.state ~= "open" and live.state ~= "rolloff") then
+		self.leaderSig = nil
+		return
+	end
+	local view = SK.Session:LeaderView()
+	local function clean(value)
+		value = tostring(value or "")
+		value = string.gsub(value, ",", " ")
+		return value
+	end
+	local sig
+	local payload
+	if not view then
+		sig = tostring(live.endsAt or 0) .. "|-"
+		payload = string.format("W,%s,,,,", tostring(live.endsAt or 0))
+	else
+		sig = table.concat({
+			tostring(live.endsAt or 0),
+			view.name or "",
+			view.choice or "",
+			view.detail or "",
+		}, "|")
+		payload = string.format(
+			"W,%s,%s,%s,%s,%s",
+			tostring(live.endsAt or 0),
+			clean(view.name),
+			clean(view.choice),
+			clean(view.detail),
+			clean(view.class)
+		)
+	end
+	if sig == self.leaderSig then
+		return
+	end
+	self.leaderSig = sig
+	send(payload)
+end
+
 function SK.Sync:BroadcastDelivered(id)
 	if not id or id == "" or not SK.Session:IsOfficer() or not channel() then
 		return
@@ -759,6 +879,12 @@ local PENDING_REASONS = {
 SK.Events:On("SK_SESSION", function(reason)
 	if reason == "start" or reason == "rolloff" or reason == "item" or reason == "close" or reason == "award" or reason == "cancel" or reason == "disenchant" then
 		SK.Sync:BroadcastSession(reason)
+	end
+	if reason == "close" or reason == "award" or reason == "cancel" or reason == "disenchant" then
+		SK.Sync.leaderSig = nil
+	end
+	if reason == "start" or reason == "rolloff" or reason == "response" then
+		SK.Sync:BroadcastLeader()
 	end
 	if reason == "raid" then
 		SK.Sync:BroadcastRaid()

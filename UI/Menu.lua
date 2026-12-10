@@ -9,6 +9,7 @@ end
 
 SK.UI.windows = {}
 SK.UI.titles = {}
+SK.UI.chromeAppliers = {}
 SK.UI.entries = {
 	{ id = "list", label = "List", officer = false },
 	{ id = "import", label = "Import", officer = true },
@@ -40,7 +41,17 @@ local function layoutPoint(id)
 end
 
 function SK.UI:ResetLayout()
-	if type(SKDB) == "table" then
+	if type(SKDB) == "table" and SK.Saved and SK.Saved.Character then
+		local layout = SK.Saved:Character().layout
+		if type(layout) == "table" then
+			for key in pairs(layout) do
+				layout[key] = nil
+			end
+			SKDB.layout = layout
+		else
+			SKDB.layout = {}
+		end
+	elseif type(SKDB) == "table" then
 		SKDB.layout = {}
 	end
 	for _, window in pairs(self.windows) do
@@ -62,9 +73,9 @@ function SK.UI:ResetLayout()
 end
 
 function SK.UI:Opacity()
-	local alpha = 1
-	if type(SKDB) == "table" and type(SKDB.settings) == "table" then
-		alpha = tonumber(SKDB.settings.opacity) or 0.95
+	local alpha = 0.95
+	if SK.Settings and SK.Settings.Get then
+		alpha = tonumber(SK.Settings:Get().opacity) or 0.95
 	end
 	if alpha < 0 then
 		alpha = 0
@@ -75,6 +86,10 @@ function SK.UI:Opacity()
 end
 
 function SK.UI:Paint(frame)
+	if frame and frame.skfModern and SK.Style then
+		SK.Style:Shade(frame)
+		return
+	end
 	if not frame or not frame.GetRegions then
 		return
 	end
@@ -92,6 +107,7 @@ function SK.UI:Paint(frame)
 			region:SetAlpha(0)
 		end
 	end
+	frame.skfShade:Show()
 	frame.skfShade:SetAlpha(self:Opacity())
 end
 
@@ -103,6 +119,9 @@ function SK.UI:ApplyOpacity()
 	self:Paint(_G.SKFRaiderPopup)
 	self:Paint(_G.SKFLateJoin)
 	self:Paint(_G.SKFGargulChoice)
+	if SK.Style and SK.Style.ShadeAll then
+		SK.Style:ShadeAll()
+	end
 end
 
 function SK.UI:ApplyLayout(frame)
@@ -143,6 +162,10 @@ function SK.UI:RememberLayout(frame)
 	end
 end
 
+function SK.UI:RegisterChrome(fn)
+	self.chromeAppliers[#self.chromeAppliers + 1] = fn
+end
+
 local BACKDROP = {
 	bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
 	edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -171,15 +194,36 @@ function SK.UI:CreateWindow(id, title)
 
 	local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 	close:SetPoint("TOPRIGHT", -2, -2)
+	frame.closeButton = close
+	local flatClose = CreateFrame("Button", nil, frame)
+	local mark = flatClose:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	mark:SetPoint("CENTER", 0, 1)
+	mark:SetText("×")
+	flatClose:SetFontString(mark)
+	flatClose:SetSize(22, 22)
+	flatClose:SetPoint("TOPRIGHT", -8, -7)
+	flatClose:SetScript("OnClick", function()
+		frame:Hide()
+	end)
+	flatClose:Hide()
+	frame.skfFlatClose = flatClose
 
 	local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	heading:SetPoint("TOPLEFT", 16, -14)
 	heading:SetText(SK.TITLE)
+	frame.heading = heading
 
 	local page = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	page:SetPoint("TOPLEFT", 16, -36)
 	page:SetText(title)
 	frame.page = page
+
+	local brand = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	brand:SetText("SKF")
+	brand:SetTextColor(0.93, 0.93, 0.95)
+	brand:SetPoint("TOPLEFT", 12, -11)
+	brand:Hide()
+	frame.brand = brand
 
 	local drop = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	drop:SetSize(120, 22)
@@ -189,6 +233,23 @@ function SK.UI:CreateWindow(id, title)
 	drop:SetScript("OnClick", function()
 		SK.UI:ToggleMenu(frame)
 	end)
+	local modernDrop = CreateFrame("Button", nil, frame)
+	local modernFace = modernDrop:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	modernFace:SetPoint("LEFT", 6, 0)
+	modernFace:SetPoint("RIGHT", -6, 0)
+	modernFace:SetJustifyH("CENTER")
+	modernDrop:SetFontString(modernFace)
+	modernDrop:SetSize(108, 22)
+	modernDrop:SetPoint("RIGHT", flatClose, "LEFT", -6, 0)
+	modernDrop:SetText(title)
+	modernDrop:SetScript("OnClick", function()
+		SK.UI:ToggleMenu(frame)
+	end)
+	modernDrop:Hide()
+	frame.modernMenu = modernDrop
+	if SK.Style then
+		SK.Style:FlatButton(modernDrop, "quiet")
+	end
 
 	local body = CreateFrame("Frame", nil, frame)
 	body:SetPoint("TOPLEFT", 14, -58)
@@ -197,6 +258,7 @@ function SK.UI:CreateWindow(id, title)
 
 	self.windows[id] = frame
 	self.titles[id] = title
+	self:ApplyWindowChrome(frame, true)
 	self:ApplyLayout(frame)
 	self:Paint(frame)
 	tinsert(UISpecialFrames, frame:GetName())
@@ -206,6 +268,78 @@ function SK.UI:CreateWindow(id, title)
 		end)
 	end
 	return frame
+end
+
+function SK.UI:ApplyWindowChrome(frame, classic)
+	if not frame or not frame.body then
+		return
+	end
+	local on = not classic and SK.Style and SK.Style:On()
+	local rolls = frame.id == "rolls"
+	if on and SK.Style then
+		SK.Style:Panel(frame, false)
+		if frame.skfShade then
+			frame.skfShade:Hide()
+		end
+	else
+		frame.skfModern = false
+		frame:SetBackdrop(BACKDROP)
+		frame:SetBackdropColor(1, 1, 1, 1)
+		frame:SetBackdropBorderColor(1, 1, 1, 1)
+	end
+	if frame.heading then
+		frame.heading:SetShown(not on)
+	end
+	if frame.page then
+		frame.page:SetShown(not on)
+	end
+	if frame.brand then
+		frame.brand:SetShown(on)
+	end
+	if frame.closeButton then
+		frame.closeButton:SetShown(not on)
+	end
+	if frame.skfFlatClose then
+		frame.skfFlatClose:SetSize(rolls and 16 or 22, rolls and 16 or 22)
+		frame.skfFlatClose:SetShown(on)
+	end
+	if frame.menuButton then
+		frame.menuButton:SetShown(not on)
+		frame.menuButton:SetText(self.titles[frame.id] or "")
+	end
+	if frame.modernMenu then
+		frame.modernMenu:SetShown(on)
+		frame.modernMenu:SetText(self.titles[frame.id] or "")
+		frame.modernMenu:SetSize(rolls and 96 or 108, rolls and 18 or 22)
+	end
+	self:Paint(frame)
+end
+
+function SK.UI:ApplyChrome()
+	if SK.Style then
+		SK.Style.restorePass = (SK.Style.restorePass or 0) + 1
+		SK.Style.parkedOn = SK.Style:On()
+	end
+	for _, frame in pairs(self.windows) do
+		self:ApplyWindowChrome(frame)
+	end
+	local list = self.chromeAppliers
+	for i = 1, #list do
+		list[i]()
+	end
+	local on = SK.Style and SK.Style:On()
+	if self.menu then
+		if on and SK.Style then
+			SK.Style:Panel(self.menu, true)
+		else
+			self.menu.skfModern = false
+			self.menu:SetBackdrop(BACKDROP)
+			self.menu:SetBackdropColor(1, 1, 1, 1)
+			self.menu:SetBackdropBorderColor(1, 1, 1, 1)
+		end
+		self:Paint(self.menu)
+	end
+	self:ApplyOpacity()
 end
 
 local pick
@@ -262,7 +396,7 @@ SK.Events:On("SK_READY", function()
 	for _, frame in pairs(SK.UI.windows) do
 		SK.UI:ApplyLayout(frame)
 	end
-	SK.UI:ApplyOpacity()
+	SK.UI:ApplyChrome()
 end)
 
 SK.Events:On("SK_SETTINGS", function()
@@ -278,10 +412,22 @@ function SK.UI:ToggleMenu(owner)
 	if not menu then
 		menu = CreateFrame("Frame", "SKFMenu", UIParent, "BackdropTemplate")
 		menu:SetFrameStrata("TOOLTIP")
-		menu:SetBackdrop(BACKDROP)
+		if SK.Style and SK.Style:On() then
+			SK.Style:Panel(menu, true)
+		else
+			menu:SetBackdrop(BACKDROP)
+		end
 		menu.buttons = {}
 		self.menu = menu
 		self:Paint(menu)
+	end
+	if SK.Style and SK.Style:On() then
+		SK.Style:Panel(menu, true)
+	else
+		menu.skfModern = false
+		menu:SetBackdrop(BACKDROP)
+		menu:SetBackdropColor(1, 1, 1, 1)
+		menu:SetBackdropBorderColor(1, 1, 1, 1)
 	end
 	local shown = {}
 	local officer = SK.Session:IsOfficer()
@@ -291,13 +437,37 @@ function SK.UI:ToggleMenu(owner)
 			table.insert(shown, entry)
 		end
 	end
+	local modernPick = SK.Style and SK.Style:On()
+	if not menu.flatButtons then
+		menu.flatButtons = {}
+	end
+	local pool = modernPick and menu.flatButtons or menu.buttons
 	for i = 1, #shown do
-		local button = menu.buttons[i]
+		local button = pool[i]
 		if not button then
-			button = CreateFrame("Button", nil, menu, "UIPanelButtonTemplate")
-			button:SetSize(110, 22)
-			button:SetPoint("TOP", 0, -10 - (i - 1) * 24)
-			menu.buttons[i] = button
+			if modernPick then
+				button = CreateFrame("Button", nil, menu)
+				local face = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+				face:SetAllPoints()
+				face:SetJustifyH("CENTER")
+				button:SetFontString(face)
+				SK.Style:FlatButton(button, "quiet")
+			else
+				button = CreateFrame("Button", nil, menu, "UIPanelButtonTemplate")
+			end
+			pool[i] = button
+		end
+		if modernPick then
+			SK.Style:FlatButton(button, "quiet")
+		end
+		local rowH = modernPick and 28 or 22
+		local gap = modernPick and 0 or 2
+		button:SetSize(modernPick and 148 or 110, rowH)
+		button:ClearAllPoints()
+		if modernPick then
+			button:SetPoint("TOPLEFT", 4, -4 - (i - 1) * rowH)
+		else
+			button:SetPoint("TOP", 0, -10 - (i - 1) * (rowH + gap))
 		end
 		local entry = shown[i]
 		button:SetText(entry.label)
@@ -310,13 +480,32 @@ function SK.UI:ToggleMenu(owner)
 		end)
 		button:Show()
 	end
-	for i = #shown + 1, #menu.buttons do
-		menu.buttons[i]:Hide()
+	local function hideAll(extra)
+		for i = 1, #(extra or {}) do
+			extra[i]:Hide()
+		end
 	end
-	menu:SetSize(130, 16 + #shown * 24)
+	if modernPick then
+		hideAll(menu.buttons)
+	else
+		hideAll(menu.flatButtons)
+	end
+	for i = #shown + 1, #pool do
+		pool[i]:Hide()
+	end
+	local modernMenu = SK.Style and SK.Style:On()
+	if modernMenu then
+		menu:SetSize(156, 8 + #shown * 28)
+	else
+		menu:SetSize(130, 16 + #shown * 24)
+	end
 	menu.owner = owner
 	menu:ClearAllPoints()
-	menu:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -28, -36)
+	if modernMenu and owner.modernMenu then
+		menu:SetPoint("TOPRIGHT", owner.modernMenu, "BOTTOMRIGHT", 0, -2)
+	else
+		menu:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -28, -36)
+	end
 	menu:Show()
 	menu:Raise()
 end
@@ -369,14 +558,18 @@ function SK.UI:Pick(anchor, rows, maxLines)
 		pick = CreateFrame("Frame", "SKFPick", UIParent, "BackdropTemplate")
 		pick:SetFrameStrata("TOOLTIP")
 		pick:SetClampedToScreen(true)
-		pick:SetBackdrop({
-			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-			tile = true,
-			tileSize = 32,
-			edgeSize = 24,
-			insets = { left = 6, right = 6, top = 6, bottom = 6 },
-		})
+		if SK.Style and SK.Style:On() then
+			SK.Style:Panel(pick, true)
+		else
+			pick:SetBackdrop({
+				bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+				edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+				tile = true,
+				tileSize = 32,
+				edgeSize = 24,
+				insets = { left = 6, right = 6, top = 6, bottom = 6 },
+			})
+		end
 		pick.buttons = {}
 		local scroll = CreateFrame("ScrollFrame", nil, pick)
 		scroll:SetPoint("TOPLEFT", 8, -8)
@@ -405,6 +598,21 @@ function SK.UI:Pick(anchor, rows, maxLines)
 		end)
 		pick:Hide()
 	end
+	if SK.Style and SK.Style:On() then
+		SK.Style:Panel(pick, true)
+	else
+		pick.skfModern = false
+		pick:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+			tile = true,
+			tileSize = 32,
+			edgeSize = 24,
+			insets = { left = 6, right = 6, top = 6, bottom = 6 },
+		})
+		pick:SetBackdropColor(1, 1, 1, 1)
+		pick:SetBackdropBorderColor(1, 1, 1, 1)
+	end
 	if pick:IsShown() and pick.anchor == anchor then
 		pick:Hide()
 		return
@@ -413,7 +621,8 @@ function SK.UI:Pick(anchor, rows, maxLines)
 	local function onWheel(_, delta)
 		local scrollFrame = pick.scrollFrame
 		local maxScroll = math.max(0, pick.content:GetHeight() - scrollFrame:GetHeight())
-		local nextValue = scrollFrame:GetVerticalScroll() - delta * 22
+		local step = (SK.Style and SK.Style:On()) and 28 or 22
+		local nextValue = scrollFrame:GetVerticalScroll() - delta * step
 		if nextValue < 0 then
 			nextValue = 0
 		elseif nextValue > maxScroll then
@@ -421,15 +630,37 @@ function SK.UI:Pick(anchor, rows, maxLines)
 		end
 		scrollFrame:SetVerticalScroll(nextValue)
 	end
-	for i = 1, #rows do
-		local button = pick.buttons[i]
-		if not button then
-			button = CreateFrame("Button", nil, pick.content, "UIPanelButtonTemplate")
-			pick.buttons[i] = button
+	local modernPick = SK.Style and SK.Style:On()
+	local pool = modernPick and pick.flatButtons or pick.buttons
+	if not pool then
+		pool = {}
+		if modernPick then
+			pick.flatButtons = pool
+		else
+			pick.buttons = pool
 		end
-		button:SetSize(width, 20)
+	end
+	for i = 1, #rows do
+		local button = pool[i]
+		if not button then
+			if modernPick then
+				button = CreateFrame("Button", nil, pick.content)
+				local face = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+				face:SetAllPoints()
+				button:SetFontString(face)
+				if SK.Style then
+					SK.Style:FlatButton(button, "quiet")
+				end
+			else
+				button = CreateFrame("Button", nil, pick.content, "UIPanelButtonTemplate")
+			end
+			pool[i] = button
+		end
+		local rowH = modernPick and 28 or 20
+		local step = modernPick and 28 or 22
+		button:SetSize(width, rowH)
 		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", 0, -(i - 1) * 22)
+		button:SetPoint("TOPLEFT", 0, -(i - 1) * step)
 		button:SetText(rows[i].label)
 		local fn = rows[i].fn
 		button:SetScript("OnClick", function()
@@ -442,10 +673,19 @@ function SK.UI:Pick(anchor, rows, maxLines)
 		button:SetScript("OnMouseWheel", onWheel)
 		button:Show()
 	end
-	for i = #rows + 1, #pick.buttons do
-		pick.buttons[i]:Hide()
+	local function hideExtra(extra)
+		for i = #rows + 1, #(extra or {}) do
+			extra[i]:Hide()
+		end
 	end
-	local cap = maxLines or math.floor(264 / 22)
+	hideExtra(pick.buttons)
+	hideExtra(pick.flatButtons)
+	local idle = modernPick and pick.buttons or pick.flatButtons
+	for i = 1, #(idle or {}) do
+		idle[i]:Hide()
+	end
+	local step = (SK.Style and SK.Style:On()) and 28 or 22
+	local cap = maxLines or math.floor(264 / step)
 	if cap < 1 then
 		cap = 1
 	end
@@ -456,8 +696,9 @@ function SK.UI:Pick(anchor, rows, maxLines)
 	if visible < 1 then
 		visible = 1
 	end
-	pick.content:SetSize(width, math.max(22, #rows * 22))
-	pick:SetSize(width + 16, 16 + visible * 22)
+	pick.content:SetSize(width, math.max(step, #rows * step))
+	local pad = (SK.Style and SK.Style:On()) and 8 or 16
+	pick:SetSize(width + pad, pad + visible * step)
 	pick.scrollFrame:SetVerticalScroll(0)
 	pick.scrollFrame:SetScript("OnMouseWheel", onWheel)
 	pick.anchor = anchor

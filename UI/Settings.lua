@@ -1,5 +1,8 @@
 local frame = SK.UI:CreateWindow("settings", "Settings")
-frame:SetSize(1100, 780)
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+frame:SetSize(modernOn() and 860 or 1100, modernOn() and 640 or 780)
 local body = frame.body
 
 local function choiceMark(button)
@@ -38,7 +41,18 @@ end
 
 local function paintChoice(button, selected, officer)
 	button:SetEnabled(officer)
+	if button.skfMirror then
+		button.skfMirror:SetEnabled(officer)
+	end
 	button.mark:SetShown(selected)
+	if modernOn() and SK.Style and button.skfMirror then
+		button.skfMirror:SetButtonState("NORMAL", false)
+		SK.Style:FlatButton(button.skfMirror, (selected and officer) and "primary" or "quiet")
+		return
+	end
+	if modernOn() then
+		return
+	end
 	button:SetNormalFontObject(GameFontNormal)
 	shadeFill(button, selected and officer)
 	if selected and officer then
@@ -308,6 +322,18 @@ local mapLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 mapLabel:SetPoint("LEFT", mapCheck, "RIGHT", 2, 0)
 mapLabel:SetText("Show minimap button")
 
+local modernCheck = CreateFrame("CheckButton", nil, body)
+modernCheck:SetSize(24, 24)
+modernCheck:SetPoint("LEFT", mapLabel, "RIGHT", 18, 0)
+modernCheck:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
+modernCheck:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
+modernCheck:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
+modernCheck:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
+
+local modernLabel = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+modernLabel:SetPoint("LEFT", modernCheck, "RIGHT", 2, 0)
+modernLabel:SetText("Modern UI")
+
 local resetBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
 resetBtn:SetSize(200, 22)
 resetBtn:SetPoint("TOPLEFT", 4, -584)
@@ -347,14 +373,18 @@ local function ensureMenu()
 	menu = CreateFrame("Frame", "SKFSettingsMenu", UIParent, "BackdropTemplate")
 	menu:SetFrameStrata("TOOLTIP")
 	menu:SetClampedToScreen(true)
-	menu:SetBackdrop({
-		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-		tile = true,
-		tileSize = 32,
-		edgeSize = 24,
-		insets = { left = 6, right = 6, top = 6, bottom = 6 },
-	})
+	if modernOn() then
+		SK.Style:Panel(menu, true)
+	else
+		menu:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+			tile = true,
+			tileSize = 32,
+			edgeSize = 24,
+			insets = { left = 6, right = 6, top = 6, bottom = 6 },
+		})
+	end
 	menu.buttons = {}
 	menu:SetScript("OnUpdate", function(self)
 		if not self:IsShown() then
@@ -389,9 +419,14 @@ local function openMenu(anchor, labels, onPick)
 			button = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
 			popup.buttons[i] = button
 		end
-		button:SetSize(width, 20)
+		local rowH = modernOn() and 28 or 20
+		local step = modernOn() and 28 or 22
+		button:SetSize(width, rowH)
 		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 22)
+		button:SetPoint("TOPLEFT", 8, -8 - (i - 1) * step)
+		if modernOn() then
+			SK.Style:FlatButton(button, "quiet")
+		end
 		local label = labels[i]
 		button:SetText(label)
 		button:SetScript("OnClick", function()
@@ -403,7 +438,8 @@ local function openMenu(anchor, labels, onPick)
 	for i = #labels + 1, #popup.buttons do
 		popup.buttons[i]:Hide()
 	end
-	local full = 16 + #labels * 22
+	local step = modernOn() and 28 or 22
+	local full = 16 + #labels * step
 	local height = full
 	if height > 280 then
 		height = 280
@@ -994,6 +1030,7 @@ function refresh()
 	end
 	deBtn:SetEnabled(officer)
 	mapCheck:SetChecked(settings.minimapShown ~= false)
+	modernCheck:SetChecked(settings.modernUI ~= false)
 	autoCheck:SetChecked(settings.autoAdd and true or false)
 	autoCheck:SetEnabled(officer)
 	bossCheck:SetChecked(settings.announceBoss and true or false)
@@ -1043,13 +1080,21 @@ function refresh()
 	if viewLocked then
 		listHead:SetTextColor(0.45, 0.45, 0.45)
 		ruleTitle:SetTextColor(0.45, 0.45, 0.45)
-		rulePane:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
-		ruleBg:SetColorTexture(0.06, 0.05, 0.04, 0.45)
+		if modernOn() then
+			rulePane:SetBackdropBorderColor(0.30, 0.30, 0.32, 0.7)
+		else
+			rulePane:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
+			ruleBg:SetColorTexture(0.06, 0.05, 0.04, 0.45)
+		end
 	else
-		listHead:SetTextColor(1, 0.82, 0)
-		ruleTitle:SetTextColor(1, 0.82, 0)
-		rulePane:SetBackdropBorderColor(0.75, 0.62, 0.28, 0.9)
-		ruleBg:SetColorTexture(0.06, 0.05, 0.04, 0.92)
+		listHead:SetTextColor(modernOn() and 0.93 or 1, modernOn() and 0.93 or 0.82, modernOn() and 0.95 or 0)
+		ruleTitle:SetTextColor(modernOn() and 0.93 or 1, modernOn() and 0.93 or 0.82, modernOn() and 0.95 or 0)
+		if modernOn() then
+			rulePane:SetBackdropBorderColor(0.30, 0.30, 0.32, 1)
+		else
+			rulePane:SetBackdropBorderColor(0.75, 0.62, 0.28, 0.9)
+			ruleBg:SetColorTexture(0.06, 0.05, 0.04, 0.92)
+		end
 	end
 	local teamId = SK.Teams:TeamId()
 	local catalog = SK.Teams:Catalog()
@@ -1199,6 +1244,14 @@ end)
 mapCheck:SetScript("OnClick", function(self)
 	SK.Settings:SetMinimapShown(self:GetChecked())
 end)
+modernCheck:SetScript("OnClick", function(self)
+	if SK.Style and SK.Style.SetModern then
+		local checked = self:GetChecked()
+		SK.Style:SetModern(checked == true or checked == 1)
+	else
+		self:SetChecked(false)
+	end
+end)
 autoCheck:SetScript("OnClick", function(self)
 	SK.Settings:SetAutoAdd(self:GetChecked())
 end)
@@ -1209,6 +1262,9 @@ resetBtn:SetScript("OnClick", function()
 	local err = SK.Settings:Reset()
 	if err then
 		SK.Print(err)
+	end
+	if SK.UI and SK.UI.ApplyChrome then
+		SK.UI:ApplyChrome()
 	end
 	refresh()
 end)
@@ -1323,3 +1379,400 @@ frame:SetScript("OnHide", function()
 	hideNewList()
 	hideConfirm()
 end)
+
+local settingsLook
+local function applySettings()
+	local on = modernOn()
+	frame:SetSize(on and 860 or 1100, on and 640 or 780)
+	if not on or not SK.Style then
+		SK.Style.parkedOn = false
+		if settingsLook then
+			settingsLook.leftScroll:Hide()
+			settingsLook.right:Hide()
+			SK.Style:ReleaseParked(settingsLook.moved)
+			foot:Show()
+			ruleBg:Show()
+		end
+		teamHead:SetParent(body)
+		teamHead:ClearAllPoints()
+		teamHead:SetPoint("TOPLEFT", body, "TOPLEFT", 500, -8)
+		teamHead:Show()
+		teamScroll:SetParent(body)
+		teamScroll:ClearAllPoints()
+		teamScroll:SetPoint("TOPLEFT", body, "TOPLEFT", 496, -30)
+		teamScroll:SetSize(180, 128)
+		teamScroll:Show()
+		listHead:SetParent(body)
+		listHead:ClearAllPoints()
+		listHead:SetPoint("TOPLEFT", body, "TOPLEFT", 688, -8)
+		listHead:SetPoint("RIGHT", body, "RIGHT", -8, 0)
+		listHead:Show()
+		listScroll:SetParent(body)
+		listScroll:ClearAllPoints()
+		listScroll:SetPoint("TOPLEFT", body, "TOPLEFT", 688, -30)
+		listScroll:SetPoint("TOPRIGHT", body, "TOPRIGHT", -8, -30)
+		listScroll:SetHeight(160)
+		listScroll:Show()
+		rulePane:SetParent(body)
+		rulePane:ClearAllPoints()
+		rulePane:SetPoint("TOPLEFT", body, "TOPLEFT", 688, -226)
+		rulePane:SetPoint("TOPRIGHT", body, "TOPRIGHT", -8, -226)
+		rulePane:SetHeight(400)
+		rulePane:Show()
+		if frame:IsShown() then
+			refresh()
+		end
+		return
+	end
+	SK.Style.parkedOn = true
+	if not settingsLook then
+		settingsLook = { moved = {}, flat = {}, captions = {} }
+	end
+	local function findFont(parent, text)
+		local regions = { parent:GetRegions() }
+		for i = 1, #regions do
+			local region = regions[i]
+			if region.GetText and region:GetText() == text then
+				return region
+			end
+		end
+		return nil
+	end
+	local function captionFor(text)
+		local cached = settingsLook.captions[text]
+		if cached then
+			return cached
+		end
+		local found = findFont(body, text)
+		if found then
+			settingsLook.captions[text] = found
+		end
+		return found
+	end
+	local function pin(widget, parent, x, y)
+		if not widget then
+			return nil
+		end
+		local mirror = SK.Style:Adopt(widget, parent)
+		if not mirror then
+			return nil
+		end
+		local seen = false
+		for i = 1, #settingsLook.moved do
+			if settingsLook.moved[i] == widget then
+				seen = true
+			end
+		end
+		if not seen then
+			settingsLook.moved[#settingsLook.moved + 1] = widget
+		end
+		mirror:ClearAllPoints()
+		mirror:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+		if widget.GetWidth and mirror.SetSize then
+			local w = widget:GetWidth()
+			local h = widget:GetHeight()
+			if w and w > 1 and h and h > 1 then
+				mirror:SetSize(w, h)
+			end
+		end
+		return mirror
+	end
+	local function take(widget)
+		if widget and not widget.skfCap then
+			SK.Style:Capture(widget)
+			settingsLook.moved[#settingsLook.moved + 1] = widget
+		end
+		return widget
+	end
+	if not settingsLook.leftScroll then
+		local leftScroll = CreateFrame("ScrollFrame", nil, body)
+		local left = CreateFrame("Frame", nil, leftScroll)
+		left:SetSize(488, 800)
+		leftScroll:SetScrollChild(left)
+		leftScroll:EnableMouseWheel(true)
+		leftScroll:SetScript("OnMouseWheel", function(self, delta)
+			local maxScroll = math.max(0, (left:GetHeight() or 0) - (self:GetHeight() or 0))
+			local nextValue = math.min(maxScroll, math.max(0, self:GetVerticalScroll() - delta * 28))
+			self:SetVerticalScroll(nextValue)
+		end)
+		settingsLook.leftScroll = leftScroll
+		settingsLook.left = left
+		settingsLook.right = CreateFrame("Frame", nil, body)
+	end
+	local leftScroll = settingsLook.leftScroll
+	local left = settingsLook.left
+	local right = settingsLook.right
+	leftScroll:Show()
+	leftScroll:ClearAllPoints()
+	leftScroll:SetPoint("TOPLEFT", 0, 0)
+	leftScroll:SetPoint("BOTTOMLEFT", 0, 0)
+	leftScroll:SetWidth(500)
+	right:Show()
+	right:ClearAllPoints()
+	right:SetPoint("TOPLEFT", leftScroll, "TOPRIGHT", 8, 0)
+	right:SetPoint("BOTTOMRIGHT", 0, 0)
+	if not settingsLook.raid then
+		settingsLook.raid = SK.Style:Card(left, "Raid night")
+	end
+	local raid = settingsLook.raid
+	raid:Show()
+	raid:ClearAllPoints()
+	raid:SetPoint("TOPLEFT", 0, 0)
+	raid:SetPoint("TOPRIGHT", 0, 0)
+	local y = -30
+	pin(behaviorHead, raid, 10, y)
+	y = y - 24
+	for n = 1, #BEHAVIOR_ROWS do
+		local info = BEHAVIOR_ROWS[n]
+		local caption = captionFor(info.label)
+		if caption then
+			pin(caption, raid, 10, y + 2)
+		end
+		local widget = behaviorWidgets[info.choice]
+		local x = 56
+		local order = { widget.last, widget.down, widget.below, widget.none }
+		for i = 1, #order do
+			local button = order[i]
+			local mirror = pin(button, raid, x, y)
+			if mirror and mirror.SetHeight then
+				mirror:SetHeight(22)
+			end
+			x = x + (button:GetWidth() or 40)
+		end
+		y = y - 26
+	end
+	pin(behaviorNote, raid, 10, y)
+	behaviorNote:SetWidth(460)
+	y = y - 52
+	pin(timerLabel, raid, 10, y)
+	timerLabel:SetText("Timer")
+	pin(timerBox, raid, 70, y + 2)
+	pin(countLabel, raid, 150, y)
+	countLabel:SetText("Count")
+	pin(countBox, raid, 210, y + 2)
+	y = y - 28
+	pin(note, raid, 10, y)
+	note:SetWidth(460)
+	y = y - 36
+	pin(deLabel, raid, 10, y)
+	pin(deBtn, raid, 120, y + 2)
+	y = y - 30
+	pin(autoCheck, raid, 8, y)
+	pin(autoLabel, raid, 34, y - 4)
+	y = y - 28
+	pin(bossCheck, raid, 8, y)
+	pin(bossLabel, raid, 34, y - 4)
+	y = y - 32
+	pin(statusHead, raid, 10, y)
+	y = y - 24
+	for n = 1, #STATUS_ROWS do
+		local info = STATUS_ROWS[n]
+		local caption = captionFor(info.label)
+		if caption then
+			pin(caption, raid, 10, y + 2)
+		end
+		local widget = statusWidgets[info.status]
+		local x = 150
+		local order = { widget.hold, widget.raise, widget.demote }
+		for i = 1, #order do
+			local button = order[i]
+			pin(button, raid, x, y)
+			x = x + (button:GetWidth() or 40) + 4
+		end
+		local boxMirror = pin(widget.box, raid, x + 4, y + 2)
+		local stepsMirror = pin(widget.steps, raid, 0, 0)
+		if stepsMirror and boxMirror then
+			stepsMirror:ClearAllPoints()
+			stepsMirror:SetPoint("LEFT", boxMirror, "RIGHT", 6, 0)
+		end
+		y = y - 26
+	end
+	pin(statusNote, raid, 10, y)
+	statusNote:SetWidth(460)
+	y = y - 44
+	local awayMirror = pin(awayLabel, raid, 10, y)
+	awayLabel:SetText("Away")
+	local awayBoxMirror = pin(awayBox, raid, 0, 0)
+	if awayBoxMirror and awayMirror then
+		awayBoxMirror:ClearAllPoints()
+		awayBoxMirror:SetPoint("LEFT", awayMirror, "RIGHT", 8, 0)
+	end
+	local awayMinMirror = pin(awayMinutesLabel, raid, 0, 0)
+	if awayMinMirror and awayBoxMirror then
+		awayMinMirror:ClearAllPoints()
+		awayMinMirror:SetPoint("LEFT", awayBoxMirror, "RIGHT", 6, 0)
+	end
+	y = y - 28
+	raid:SetHeight(-y + 8)
+	if not settingsLook.character then
+		settingsLook.character = SK.Style:Card(left, "This character")
+	end
+	local character = settingsLook.character
+	character:Show()
+	character:ClearAllPoints()
+	character:SetPoint("TOPLEFT", raid, "BOTTOMLEFT", 0, -8)
+	character:SetPoint("TOPRIGHT", raid, "BOTTOMRIGHT", 0, -8)
+	character:SetHeight(108)
+	pin(opacityLabel, character, 10, -30)
+	opacityLabel:SetText("Opacity")
+	local sliderMirror = pin(opacitySlider, character, 90, -30)
+	local valueMirror = pin(opacityValue, character, 0, 0)
+	if valueMirror and sliderMirror then
+		valueMirror:ClearAllPoints()
+		valueMirror:SetPoint("LEFT", sliderMirror, "RIGHT", 8, 0)
+	end
+	pin(mapCheck, character, 8, -54)
+	pin(mapLabel, character, 34, -58)
+	pin(modernCheck, character, 8, -78)
+	pin(modernLabel, character, 34, -82)
+	if not settingsLook.danger then
+		settingsLook.danger = SK.Style:Card(left, "Danger")
+	end
+	local danger = settingsLook.danger
+	danger:Show()
+	danger:ClearAllPoints()
+	danger:SetPoint("TOPLEFT", character, "BOTTOMLEFT", 0, -8)
+	danger:SetPoint("TOPRIGHT", character, "BOTTOMRIGHT", 0, -8)
+	danger:SetHeight(78)
+	local resetM = pin(resetBtn, danger, 10, -28)
+	if resetM then
+		resetM:SetSize(168, 22)
+	end
+	local listM = pin(clearListBtn, danger, 184, -28)
+	if listM then
+		listM:SetSize(110, 22)
+	end
+	local histM = pin(clearHistBtn, danger, 300, -28)
+	if histM then
+		histM:SetSize(120, 22)
+	end
+	if resetBtn.skfMirror then
+		SK.Style:FlatButton(resetBtn.skfMirror, "danger")
+	end
+	if clearListBtn.skfMirror then
+		SK.Style:FlatButton(clearListBtn.skfMirror, "danger")
+	end
+	if clearHistBtn.skfMirror then
+		SK.Style:FlatButton(clearHistBtn.skfMirror, "danger")
+	end
+	foot:Hide()
+	left:SetHeight(raid:GetHeight() + character:GetHeight() + danger:GetHeight() + 24)
+	if not settingsLook.teams then
+		settingsLook.teams = SK.Style:Card(right, "Teams")
+	end
+	local teams = settingsLook.teams
+	teams:Show()
+	teams:ClearAllPoints()
+	teams:SetPoint("TOPLEFT", 0, 0)
+	teams:SetPoint("TOPRIGHT", 0, 0)
+	teams:SetHeight(188)
+	teamHead:SetParent(teams)
+	teamHead:ClearAllPoints()
+	teamHead:SetPoint("TOPLEFT", teams, "TOPLEFT", 10, -28)
+	teamHead:Show()
+	teamScroll:SetParent(teams)
+	teamScroll:ClearAllPoints()
+	teamScroll:SetPoint("TOPLEFT", teams, "TOPLEFT", 8, -48)
+	teamScroll:SetPoint("TOPRIGHT", teams, "TOPRIGHT", -8, -48)
+	teamScroll:SetHeight(102)
+	teamScroll:Show()
+	local lockMirror = pin(lockRaidBtn, teams, 8, -158)
+	if lockMirror then
+		lockMirror:SetSize(120, 22)
+	end
+	local newTeamMirror = pin(newTeamBtn, teams, 0, 0)
+	if newTeamMirror and lockMirror then
+		newTeamMirror:ClearAllPoints()
+		newTeamMirror:SetPoint("LEFT", lockMirror, "RIGHT", 6, 0)
+		newTeamMirror:SetSize(100, 22)
+	end
+	if not settingsLook.listsCard then
+		settingsLook.listsCard = SK.Style:Card(right, "Lists")
+	end
+	local listsCard = settingsLook.listsCard
+	listsCard:Show()
+	listsCard:ClearAllPoints()
+	listsCard:SetPoint("TOPLEFT", teams, "BOTTOMLEFT", 0, -8)
+	listsCard:SetPoint("TOPRIGHT", teams, "BOTTOMRIGHT", 0, -8)
+	listsCard:SetHeight(168)
+	if listHead.skfMirror then
+		listHead.skfMirror:Hide()
+	end
+	listHead.skfParked = nil
+	listHead:SetParent(listsCard)
+	listHead:ClearAllPoints()
+	listHead:SetPoint("TOPLEFT", listsCard, "TOPLEFT", 10, -28)
+	listHead:SetPoint("RIGHT", listsCard, "RIGHT", -8, 0)
+	listHead:Show()
+	listScroll:SetParent(listsCard)
+	listScroll:ClearAllPoints()
+	listScroll:SetPoint("TOPLEFT", listsCard, "TOPLEFT", 8, -48)
+	listScroll:SetPoint("TOPRIGHT", listsCard, "TOPRIGHT", -8, -48)
+	listScroll:SetHeight(82)
+	listScroll:Show()
+	local newListMirror = pin(newListBtn, listsCard, 8, -138)
+	if newListMirror then
+		newListMirror:SetSize(newListBtn:GetWidth() or 80, 22)
+	end
+	rulePane:SetParent(right)
+	rulePane:ClearAllPoints()
+	rulePane:SetPoint("TOPLEFT", listsCard, "BOTTOMLEFT", 0, -8)
+	rulePane:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", 0, 0)
+	rulePane:Show()
+	if rulePane.SetFrameLevel then
+		rulePane:SetFrameLevel((right:GetFrameLevel() or 1) + 2)
+	end
+	local function flat(button, kind)
+		if button and button.skfMirror then
+			SK.Style:FlatButton(button.skfMirror, kind)
+		end
+	end
+	flat(deBtn, "quiet")
+	flat(lockRaidBtn, "primary")
+	flat(newTeamBtn, "quiet")
+	flat(newListBtn, "quiet")
+	flat(slotBtn, "quiet")
+	flat(itemAdd, "quiet")
+	flat(resetBtn, "danger")
+	flat(clearListBtn, "danger")
+	flat(clearHistBtn, "danger")
+	if not ask.skfDressed then
+		SK.Style:Dress(ask)
+		ask.skfDressed = true
+	else
+		SK.Style:Panel(ask, false)
+	end
+	flat(ask.cancel, "quiet")
+	flat(ask.accept, "primary")
+	if not newList.skfDressed then
+		SK.Style:Dress(newList)
+		newList.skfDressed = true
+	else
+		SK.Style:Panel(newList, false)
+	end
+	flat(newListCancel, "quiet")
+	flat(newListCreate, "primary")
+	flat(listCopyBtn, "quiet")
+	if not confirm.skfDressed then
+		SK.Style:Dress(confirm)
+		confirm.skfDressed = true
+	else
+		SK.Style:Panel(confirm, false)
+	end
+	flat(confirm.cancel, "quiet")
+	flat(confirm.accept, "primary")
+	ctx:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Buttons\\WHITE8X8",
+		tile = false,
+		edgeSize = 1,
+		insets = { left = 1, right = 1, top = 1, bottom = 1 },
+	})
+	ctx:SetBackdropColor(0.13, 0.13, 0.14, 0.98)
+	ctx:SetBackdropBorderColor(0.30, 0.30, 0.32, 1)
+	if frame:IsShown() then
+		refresh()
+	end
+end
+applySettings()
+SK.UI:RegisterChrome(applySettings)

@@ -139,6 +139,16 @@ function SK.List:SortInPlace()
 	table.sort(placed, function(a, b)
 		return a.position < b.position
 	end)
+	if #placed > 0 then
+		local nextPos = placed[1].position or 1
+		if nextPos < 1 then
+			nextPos = 1
+		end
+		for i = 1, #placed do
+			placed[i].position = nextPos
+			nextPos = nextPos + 1
+		end
+	end
 	clear(list)
 	for i = 1, #openRows do
 		table.insert(list, openRows[i])
@@ -717,6 +727,14 @@ function SK.List:EndRaid()
 	session.raidOfficer = nil
 	session.blockGargul = nil
 	session.plus = nil
+	if type(session.waiting) == "table" then
+		clear(session.waiting)
+	end
+	if type(session.needsTrade) == "table" then
+		clear(session.needsTrade)
+	end
+	session.live = nil
+	session.selected = nil
 	touch("endraid", nil, table.concat(dropped, ", "))
 	return nil
 end

@@ -37,12 +37,22 @@ end
 
 local function byBid(a, b)
 	if a.unseeded ~= b.unseeded then
-		return a.unseeded and true or false
+		return not a.unseeded
 	end
 	if a.unseeded and b.unseeded then
 		return (a.roll or 0) > (b.roll or 0)
 	end
 	return (a.position or 9999) < (b.position or 9999)
+end
+
+local function positionedBids(list)
+	local count = 0
+	for i = 1, #list do
+		if list[i].position and not list[i].unseeded then
+			count = count + 1
+		end
+	end
+	return count
 end
 
 local function byRoll(a, b)
@@ -251,7 +261,7 @@ function SK.Rules.Priority.Decide(responses, seeding, rolloff, contest)
 	end
 	if contestHandled and (winner or tie) then
 		winner = winner
-	elseif seeding and not rolloff and (#unseededBids + #unseededMs) > 0 then
+	elseif seeding and not rolloff and positionedBids(bids) == 0 and (#unseededBids + #unseededMs) > 0 then
 		local pool = unseededMs
 		local tier = "MS"
 		if #unseededBids > 0 then

@@ -1,4 +1,7 @@
 local frame = SK.UI:CreateWindow("import", "Import")
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
 local body = frame.body
 
 local help = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -7,7 +10,8 @@ help:SetPoint("TOPRIGHT", -4, -28)
 help:SetJustifyH("LEFT")
 help:SetWordWrap(true)
 help:SetHeight(32)
-help:SetText("Paste one name per line. Position and class are optional. A first name fills in the last name and class from the raid. Tabs or commas both work. Export names the team and the list, then makes a Discord code block. Merge with blank positions adds new names at the bottom. Replace with no positions starts seeding.")
+local IMPORT_HELP = "Paste one name per line. Position and class are optional. A first name fills in the last name and class from the raid. Tabs or commas both work. Export names the team and the list, then makes a Discord code block. Merge with blank positions adds new names at the bottom. Replace with no positions starts seeding."
+help:SetText(IMPORT_HELP)
 
 local importList = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
 importList:SetSize(180, 22)
@@ -376,14 +380,19 @@ local function showPreview()
 		mode = "Seeding."
 	end
 	lines[1] = string.format("%d names. %d unseeded. %s", #normalized, unseeded, mode)
-	local shown = math.min(#normalized, 7)
+	local shown = math.min(#normalized, modernOn() and 2 or 7)
 	for i = 1, shown do
 		local row = normalized[i]
 		local pos = row.position and tostring(row.position) or "—"
 		lines[#lines + 1] = string.format("%s  %s  %s", pos, row.name, row.class)
 	end
 	if #normalized > shown then
-		lines[#lines + 1] = "and " .. (#normalized - shown) .. " more"
+		if modernOn() then
+			lines[3] = "and " .. (#normalized - 1) .. " more"
+			lines[4] = nil
+		else
+			lines[#lines + 1] = "and " .. (#normalized - shown) .. " more"
+		end
 	end
 	setPreview(lines)
 	packed = normalized
@@ -497,3 +506,45 @@ frame:SetScript("OnHide", function()
 		StaticPopup_Hide("SKF_REPLACE_LIST")
 	end
 end)
+
+local helpHit
+local importMoved = {}
+local importReady = false
+local function takeImport(widget)
+	if widget and not widget.skfCap then
+		SK.Style:Capture(widget)
+		importMoved[#importMoved + 1] = widget
+	end
+end
+local function applyImport()
+	if not importReady then
+		takeImport(help)
+		takeImport(importTeam)
+		takeImport(importList)
+		takeImport(previewFrame)
+		takeImport(editBack)
+		takeImport(exportBtn)
+		takeImport(replaceBtn)
+		takeImport(mergeBtn)
+		importReady = true
+	end
+	local on = modernOn()
+	if not on or not SK.Style then
+		frame:SetSize(480, 520)
+		SK.Style.parkedOn = false
+		SK.Style:ReleaseParked(importMoved)
+		help:SetText(IMPORT_HELP)
+		if helpHit then
+			helpHit:Hide()
+		end
+		return
+	end
+	SK.Style.parkedOn = true
+	frame:SetSize(640, 520)
+	SK.Style:MirrorHere(importList, "quiet", importMoved)
+	SK.Style:MirrorHere(replaceBtn, "quiet", importMoved)
+	SK.Style:MirrorHere(mergeBtn, "quiet", importMoved)
+	SK.Style:MirrorHere(exportBtn, "quiet", importMoved)
+end
+applyImport()
+SK.UI:RegisterChrome(applyImport)

@@ -1,4 +1,7 @@
 local frame = SK.UI:CreateWindow("history", "History")
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
 frame:SetSize(640, 560)
 local body = frame.body
 local scroll = CreateFrame("ScrollFrame", nil, body)
@@ -373,13 +376,40 @@ mergeBtn:SetSize(140, 22)
 mergeBtn:SetPoint("LEFT", exportBtn, "RIGHT", 8, 0)
 mergeBtn:SetText("Import / Merge")
 
+local editorOpen = true
+
+local function setEditor(open)
+	editorOpen = open and true or false
+	if not modernOn() then
+		return
+	end
+	editBack:SetShown(editorOpen)
+	note:SetShown(editorOpen)
+	scroll:ClearAllPoints()
+	scroll:SetPoint("TOPLEFT", 0, -26)
+	if editorOpen then
+		scroll:SetPoint("BOTTOMRIGHT", 0, 168)
+	else
+		scroll:SetPoint("BOTTOMRIGHT", 0, 28)
+	end
+end
+
 exportBtn:SetScript("OnClick", function()
+	if modernOn() then
+		setEditor(true)
+	end
 	edit:SetText(SK.History:ExportDiscord())
 	edit:SetFocus()
 	edit:HighlightText()
 	note:SetText("Export is selected. Ctrl+C copies the Discord code block.")
 end)
 mergeBtn:SetScript("OnClick", function()
+	if modernOn() and not editorOpen then
+		setEditor(true)
+		edit:SetFocus()
+		note:SetText("Paste a Discord block, then click Import / Merge again.")
+		return
+	end
 	local events, errors = SK.History:Parse(edit:GetText())
 	if #errors > 0 then
 		note:SetText(table.concat(errors, " "))
@@ -389,6 +419,27 @@ mergeBtn:SetScript("OnClick", function()
 	note:SetText("Added " .. tostring(added) .. ". " .. tostring(skipped) .. " were already saved.")
 	edit:ClearFocus()
 end)
+
+local historyOn = false
+local historyMoved = {}
+local function applyHistory()
+	local on = modernOn()
+	if on and SK.Style then
+		SK.Style.parkedOn = true
+		SK.Style:MirrorHere(scopeBtn, "quiet", historyMoved)
+		SK.Style:MirrorHere(kindBtn, "quiet", historyMoved)
+		SK.Style:MirrorHere(dayBtn, "quiet", historyMoved)
+		SK.Style:MirrorHere(exportBtn, "quiet", historyMoved)
+		SK.Style:MirrorHere(mergeBtn, "quiet", historyMoved)
+		return
+	end
+	if SK.Style then
+		SK.Style.parkedOn = false
+		SK.Style:ReleaseParked(historyMoved)
+	end
+end
+applyHistory()
+SK.UI:RegisterChrome(applyHistory)
 
 SK.Events:On("SK_READY", refresh)
 SK.Events:On("SK_HISTORY", refresh)

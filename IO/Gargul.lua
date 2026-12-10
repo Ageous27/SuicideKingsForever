@@ -597,15 +597,6 @@ function SK.Gargul:Install()
 			end
 		end)
 	end
-	if type(GL.handleItemClick) == "function" then
-		local original = GL.handleItemClick
-		function GL:handleItemClick(...)
-			if SK.Gargul:BlockGargulClicks() then
-				return
-			end
-			return original(self, ...)
-		end
-	end
 end
 
 function SK.Gargul:Watch()

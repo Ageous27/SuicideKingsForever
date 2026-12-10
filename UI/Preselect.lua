@@ -1,5 +1,9 @@
 local ORDER = { "Bid", "Roll", "MS", "OS", "Pass" }
 
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+
 local frame = SK.UI:CreateWindow("loot", "Loot")
 frame:SetSize(440, 380)
 local body = frame.body
@@ -61,10 +65,38 @@ end
 local function paintPending(row)
 	local selected = row.itemID and SK.Preselect and SK.Preselect:Get(row.itemID) or nil
 	for i = 1, #ORDER do
-		local button = row.buttons[ORDER[i]]
-		local font = button.GetFontString and button:GetFontString()
+		local choice = ORDER[i]
+		local button = row.buttons[choice]
+		local picked = selected == choice
+		local face = button
+		if SK.Style and modernOn() then
+			face = button.skfMirror or SK.Style:MirrorHere(button, "quiet")
+			if face then
+				button.skfParked = true
+				button:Hide()
+				face:Show()
+				SK.Style:FlatButton(face, "quiet")
+				SK.Style:GoldOutline(face, picked)
+			else
+				face = button
+			end
+		elseif button.skfMirror then
+			button.skfMirror:Hide()
+			button.skfParked = nil
+			button:Show()
+			if SK.Style then
+				SK.Style:GoldOutline(button, false)
+			end
+		end
+		local font = face.GetFontString and face:GetFontString()
 		if font and font.SetTextColor then
-			if selected == ORDER[i] then
+			if modernOn() then
+				if picked then
+					font:SetTextColor(1, 0.82, 0)
+				else
+					font:SetTextColor(0.93, 0.93, 0.95)
+				end
+			elseif picked then
 				font:SetTextColor(1, 0.82, 0)
 			else
 				font:SetTextColor(1, 1, 1)
@@ -292,3 +324,15 @@ SK.Events:Register("LOOT_CLOSED", refreshIfShown)
 SK.Events:On("SK_SESSION", refreshIfShown)
 SK.Events:On("SK_HISTORY", refreshIfShown)
 SK.Events:On("SK_PRESELECT", refreshIfShown)
+
+local function applyLoot()
+	if frame:IsShown() then
+		paint()
+		return
+	end
+	for i = 1, #pendingRows do
+		paintPending(pendingRows[i])
+	end
+end
+applyLoot()
+SK.UI:RegisterChrome(applyLoot)

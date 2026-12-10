@@ -16,12 +16,15 @@ Suicide Kings Forever is a WoW Forever loot addon that keeps multiple Suicide Ki
 - List import and export
 - Gargul compatibility
 - A minimap button
+- Modern windows by default. Uncheck Modern UI in Settings for the classic windows
 
 ## Usage
 
 ![How a raid night runs](images/skf-usage.png)
 
 Install the `SuicideKingsForever` folder in `Interface\AddOns` and `/reload`. Commands are `/sk`, `/skf`, and `/suicidekings`.
+
+Windows open in the modern layout. Settings has a Modern UI checkbox. Unchecking it saves that choice and shows the classic windows. Checking it again, or Reset all settings, turns the modern layout back on.
 
 The officer is the master looter when loot is set to master looter. Otherwise the officer is the raid or party leader. Out of a group, you are the officer.
 
@@ -45,13 +48,13 @@ Names are the full first name and surname. A first name alone is not a person wh
 
 `/sk` opens List. A new team starts on the setup page. Type the raid team name and press Enter, or click Rename. Paste the roster, or click Auto Roster. One name per line. Position and class are optional, with a normal space before the class. Continue saves that roster box as the team and drops people who were only on the previous team. Auto Roster fills the box. Continue still reads the box.
 
-The default is one list for every item. Add another list, such as Weapons, before Continue if that gear needs its own order. Continue is at the lower left.
+The default is one list for every item. Add another list, such as Weapons, before Continue if that gear needs its own order. In the modern layout, Continue is at the lower right until More lists is open, and then it sits under Raid teams. New list is there too.
 
 After Continue, the officer sets status on the same window and clicks Lock raid.
 
 ### List and reconcile
 
-Before the raid is locked, the officer sees reconcile controls on List. After lock, or for anyone who is not the officer, it is the read-only list. A raider only receives the teams and lists they are on.
+Before the raid is locked, the officer sees reconcile controls on List. After lock, or for anyone who is not the officer, it is the read-only list. A raider only receives the teams and lists they are on. Lock raid sends that update in short batches, so a long raid does not dump every addon message at once.
 
 Set a status for each person before Lock raid. Status sets the default rolls and whether a later bid can raise them. Rolls and the raise/hold checkbox can still be changed before lock. Changing status resets those defaults. Changing rolls or the checkbox does not change status.
 
@@ -91,13 +94,19 @@ Opening the same corpse again does not add another row for an item that is alrea
 
 Open Rolls with `/sk rolls`, the dropdown, or Alt-left click an item in loot, a bag, a chat link, or the minimap button. Shift-click an item link into the add box. Select a Waiting item and press Start. One item is live at a time. Start uses the timer from Settings. Changing the timer does not change an item that is already live.
 
-Raiders with the addon get a popup for the choices their locked rolls allow. Anyone can say `bid` in chat, `/roll 100` for MS, or `/roll 99` for OS. A popup choice replaces chat from the same person. A bid is announced as that person's position. You can change a choice until the roll ends.
+Raiders with the addon get a popup for the choices their locked rolls allow. The popup shows the current winning line, such as `Winning: Garth, Bid`. Anyone can say `bid` in chat, `/roll 100` for MS, or `/roll 99` for OS. A popup choice replaces chat from the same person. A bid is announced as that person's position. You can change a choice until the roll ends.
 
-On a seeded list, one Bid beats every roll. The best stored position among bidders wins and spends that position. List Behavior, set in Settings, decides where a winning Bid, MS, or OS moves. People set to hold keep their position.
+A chat bid or addon roll is recorded for the person who sent it. Naming someone else in the line does not give that person the roll. A position written in chat is not applied.
 
-Unseeded players may Bid. An unseeded Bid rolls `/roll 100`, and the highest of those rolls wins. A tie opens a roll-off with Roll or Pass. Roll does `/roll 100` in chat. An unseeded win inserts the winner at the bottom.
+On a seeded list, one Bid beats every roll. The best stored position among bidders wins and spends that position. While seeding, a bid that already has a position beats an unseeded bid. List Behavior, set in Settings, decides where a winning Bid, MS, or OS moves. People set to hold keep their position.
 
-Award, Disenchant, and Cancel are on the live item. Award gives the item with master loot when that method is on and the item is still in a loot slot. Otherwise it goes to Needs Trade and the winner is asked to open trade. If the master looter wins an item that is already in their bags, it is not put in Needs Trade. Group loot and free-for-all do not call master loot. The award stays in Needs Trade.
+Unseeded players may Bid. An unseeded Bid rolls `/roll 100`, and the highest of those rolls wins. A tie says `Tie: ..., Re-roll.` and those people roll again. After three tied re-rolls, the officer picks the winner. An unseeded win inserts the winner at the bottom.
+
+When the roll closes, raid chat names the same winner the Rolls window shows, such as `Winner: Garth, Bid position 1.`
+
+Right-click a Waiting row and choose Award or Remove. Remove drops that row. Award lists everyone in the raid. Choosing a name gives that waiting item to them.
+
+Award, Disenchant, and Cancel are on the live item. Award gives the item with master loot when that method is on and the item is still in a loot slot. Otherwise it goes to Needs Trade and the winner is asked to open trade. Canceling that trade does not deliver the item. It stays in Needs Trade. If the master looter wins an item that is already in their bags, it is not put in Needs Trade. Group loot and free-for-all do not call master loot. The award stays in Needs Trade.
 
 Disenchant goes to Needs Trade for the assigned disenchanter and whispers them. The list does not move.
 
@@ -107,7 +116,7 @@ The book button on Rolls opens Award history beside that window. Click it again 
 
 Settings has a row for Bid, MS, and OS. Each one is independent.
 
-- Last Place goes to the bottom. A sole bidder goes last
+- Last Place goes to the bottom and does not leave an empty position. People below move up. A holder stops that move. A sole bidder goes last
 - -1 swaps with the next person. Last place stays last
 - Below lowest bidder sits under the lowest other bidder on that item. With no other bidder, they go last
 - No Change leaves their position alone
@@ -116,13 +125,13 @@ A holder stays put. Defaults are Bid = Last Place, MS = No Change, and OS = No C
 
 ### Pugs
 
-When a pug is in the raid, every bid and every main spec is a `/roll 100` so the pug can see the numbers, and off spec stays `/roll 99`. A bid is the word Bid in chat. If the pug rolls the highest 100, the pug wins the item and gains one plus. If a core raider rolls highest, or wins a tie in a roll-off against the pug, Suicide Kings chooses which core raider gets it, and that raider also gains a plus. A pug who already has a plus sits out while anyone at plus zero, or any core bid or main spec, is on the item. The core winner still gains a plus even when the pug does not roll, and every plus count clears at the end of the raid.
+When a pug is in the raid, every bid and every main spec is a `/roll 100` so the pug can see the numbers, and off spec stays `/roll 99`. A chat bid while a pug is in the raid also rolls `/roll 100`. A bid is the word Bid in chat. If the pug rolls the highest 100, the pug wins the item and gains one plus. If a core raider rolls highest, or wins a tie in a roll-off against the pug, Suicide Kings chooses which core raider gets it, and that raider also gains a plus. A pug who already has a plus sits out while anyone at plus zero, or any core bid or main spec, is on the item. The core winner still gains a plus even when the pug does not roll, and every plus count clears at the end of the raid.
 
 A true pug does not join the list. A core raider whose status was set to Pug/fill stays a core raider, and their presence still turns this mode on.
 
 ### History
 
-History appends loot, reconcile, and late-join events. Award history shows bid position or the winning MS, OS, or unseeded roll. The Loot window shows the same awards as item links, with who won and how. Export selects every event as a Discord code block. Import / Merge adds events whose id is not already saved and deletes nothing. It does not send those old events to the raid. Clear history is local to this character.
+History appends loot, reconcile, and late-join events, and that history stays on this character. Award history shows bid position or the winning MS, OS, or unseeded roll. The Loot window shows the same awards as item links, with who won and how. Export selects every event as a Discord code block. Import / Merge adds events whose id is not already saved and deletes nothing. It does not send those old events to the raid. Clear history is local to this character.
 
 ### Gargul
 
@@ -138,7 +147,7 @@ Check Block Gargul roll window on Rolls so Alt-left click adds the item to SKF w
 
 Settings is on the dropdown for everyone, after History. `/sk settings` opens it. List Behavior is at the top, then Bench, Absent, and No-call, then the rest.
 
-List behavior, the timer, end raid, the disenchanter, auto add, boss loot announce, status defaults, and clear list stay with the officer. Background opacity, the minimap button, window positions, and clear history stay on this character.
+List behavior, the timer, end raid, the disenchanter, auto add, boss loot announce, status defaults, and clear list stay with the officer. History, background opacity, the minimap button, and window positions stay on this character.
 
 - List behavior for Bid, MS, and OS, as above
 - Bench, Absent, and No-call: Hold, Raise, or Demote by a number of positions
@@ -148,6 +157,7 @@ List behavior, the timer, end raid, the disenchanter, auto add, boss loot announ
 - Announce Boss Loot in Raid Chat, one item per line, for a world boss only, using that same threshold
 - End raid when you have been out of the group and out of the instance for the set number of minutes. The default is 10
 - Show minimap button
+- Modern UI, on unless the checkbox has been saved off
 - Background opacity for every SKF window on this character. It is not sent to the raid
 - Reset all settings restores those values and window positions. It does not clear the list or history
 - Clear list asks for confirmation and is refused while the raid is locked

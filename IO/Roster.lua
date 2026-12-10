@@ -6,7 +6,7 @@ local function className(displayName, classFile)
 	if named then
 		return named
 	end
-	if classFile then
+	if classFile and not SK.Secret(classFile) then
 		for label, file in pairs(SK.CLASS_FILE) do
 			if file == classFile then
 				return label

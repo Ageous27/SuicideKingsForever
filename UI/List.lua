@@ -1,5 +1,10 @@
 local frame = SK.UI:CreateWindow("list", "List")
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
 frame:SetSize(740, 588)
+local moreOpen = false
+local showMoreLists
 local refresh
 local listRoot = CreateFrame("Frame", nil, frame.body)
 listRoot:SetPoint("TOPLEFT", 0, -28)
@@ -725,7 +730,13 @@ local function paintSetup(ready)
 	local named = SK.Trim(text) ~= ""
 	local pending = rosterPending()
 	addListBtn:SetEnabled(not blocked)
-	continueBtn:SetShown(ready or named)
+	continueBtn.skfWant = (ready or named) and true or false
+	if modernOn() then
+		continueBtn:Hide()
+		addListBtn:Hide()
+	else
+		continueBtn:SetShown(continueBtn.skfWant)
+	end
 	importBtn:SetEnabled(not blocked)
 	renameBtn:SetEnabled(not SK.Session:TeamIsLocked())
 	newTeamBtn:SetEnabled(not SK.Session:Live())
@@ -739,7 +750,11 @@ local function paintSetup(ready)
 		setupStatus:SetText(setupError)
 	elseif pending then
 		setupStatus:SetTextColor(1, 0.82, 0)
-		setupStatus:SetText("Continue saves this roster.")
+		if modernOn() then
+			setupStatus:SetText("")
+		else
+			setupStatus:SetText("Continue saves this roster.")
+		end
 	elseif ready then
 		local count = #SK.List:Core()
 		setupStatus:SetTextColor(1, 0.82, 0)
@@ -752,6 +767,9 @@ local function paintSetup(ready)
 		setupStatus:SetText("The raid is locked.")
 	else
 		setupStatus:SetText("")
+	end
+	if modernOn() and showMoreLists then
+		showMoreLists()
 	end
 end
 
@@ -1153,3 +1171,340 @@ frame:SetScript("OnHide", function()
 	teamEdit:ClearFocus()
 	listEdit:ClearFocus()
 end)
+
+local teamCard, rosterCard, moreBtn, moreCard
+local listMoved = {}
+local listReady = false
+local function takeList(widget)
+	if widget and not widget.skfCap then
+		SK.Style:Capture(widget)
+		listMoved[#listMoved + 1] = widget
+	end
+end
+local function applyList()
+	if not listReady then
+		takeList(setupIntro)
+		takeList(teamStep)
+		takeList(teamEdit)
+		takeList(renameBtn)
+		takeList(newTeamBtn)
+		takeList(switchBtn)
+		takeList(rosterHelp)
+		takeList(rosterStep)
+		takeList(pasteBack)
+		takeList(importBtn)
+		takeList(setupStatus)
+		takeList(listStep)
+		takeList(listHelp)
+		takeList(teamHead)
+		takeList(listHead)
+		takeList(teamScroll)
+		takeList(listScroll)
+		takeList(addListBtn)
+		takeList(continueBtn)
+		takeList(endBtn)
+		takeList(unlockBtn)
+		takeList(teamBar)
+		takeList(listPick)
+		listReady = true
+	end
+	local on = modernOn()
+	if not on or not SK.Style then
+		SK.Style.parkedOn = false
+		SK.Style:ReleaseParked(listMoved)
+		setupIntro:Show()
+		teamStep:Show()
+		rosterStep:Show()
+		listStep:Show()
+		listHelp:Show()
+		teamHead:Show()
+		listHead:Show()
+		teamScroll:Show()
+		listScroll:Show()
+		addListBtn:Show()
+		if teamCard then
+			teamCard:Hide()
+		end
+		if rosterCard then
+			rosterCard:Hide()
+		end
+		if moreBtn then
+			moreBtn:Hide()
+		end
+		if moreCard then
+			moreCard:Hide()
+		end
+		if pasteBack.skfCap then
+			SK.Style:Restore(pasteBack)
+		end
+		paste:SetWidth(660)
+		pasteBack:SetBackdrop({
+			bgFile = "Interface\\Buttons\\WHITE8X8",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true,
+			tileSize = 8,
+			edgeSize = 12,
+			insets = { left = 3, right = 3, top = 3, bottom = 3 },
+		})
+		pasteBack:SetBackdropColor(0, 0, 0, 0.85)
+		pasteBack:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
+		local function putBack(widget)
+			if widget and widget.skfCap then
+				SK.Style:Restore(widget)
+			end
+		end
+		putBack(listHelp)
+		putBack(teamHead)
+		putBack(listHead)
+		putBack(teamScroll)
+		putBack(listScroll)
+		putBack(addListBtn)
+		putBack(continueBtn)
+		if frame:IsShown() then
+			refresh()
+		end
+		return
+	end
+	SK.Style.parkedOn = true
+	if not teamCard then
+		teamCard = SK.Style:Card(setup, "Raid team")
+	end
+	teamCard:Show()
+	teamCard:ClearAllPoints()
+	teamCard:SetPoint("TOPLEFT", 0, 0)
+	teamCard:SetPoint("TOPRIGHT", 0, 0)
+	teamCard:SetHeight(58)
+	setupIntro:Hide()
+	teamStep:Hide()
+	local function moveOnto(widget, parent)
+		local mirror = SK.Style:Adopt(widget, parent)
+		if not mirror then
+			return nil
+		end
+		local seen = false
+		for i = 1, #listMoved do
+			if listMoved[i] == widget then
+				seen = true
+			end
+		end
+		if not seen then
+			listMoved[#listMoved + 1] = widget
+		end
+		return mirror
+	end
+	local teamEditM = moveOnto(teamEdit, teamCard)
+	if teamEditM then
+		teamEditM:SetPoint("TOPLEFT", teamCard, "TOPLEFT", 12, -28)
+	end
+	local renameM = moveOnto(renameBtn, teamCard)
+	if renameM and teamEditM then
+		renameM:ClearAllPoints()
+		renameM:SetPoint("LEFT", teamEditM, "RIGHT", 8, 0)
+	end
+	local newTeamM = moveOnto(newTeamBtn, teamCard)
+	if newTeamM and renameM then
+		newTeamM:ClearAllPoints()
+		newTeamM:SetPoint("LEFT", renameM, "RIGHT", 6, 0)
+	end
+	local switchM = moveOnto(switchBtn, teamCard)
+	if switchM and newTeamM then
+		switchM:ClearAllPoints()
+		switchM:SetPoint("LEFT", newTeamM, "RIGHT", 6, 0)
+	end
+	if not rosterCard then
+		rosterCard = SK.Style:Card(setup, "Roster")
+	end
+	rosterCard:Show()
+	rosterCard:ClearAllPoints()
+	rosterCard:SetPoint("TOPLEFT", teamCard, "BOTTOMLEFT", 0, -8)
+	rosterCard:SetPoint("TOPRIGHT", teamCard, "BOTTOMRIGHT", 0, -8)
+	rosterCard:SetHeight(220)
+	local rosterHelpM = moveOnto(rosterHelp, rosterCard)
+	if rosterHelpM then
+		rosterHelpM:SetPoint("TOPLEFT", rosterCard, "TOPLEFT", 10, -28)
+		rosterHelpM:SetPoint("TOPRIGHT", rosterCard, "TOPRIGHT", -10, -28)
+		rosterHelpM:SetHeight(16)
+	end
+	rosterHelp:SetText("One name per line. Position and class are optional.")
+	rosterStep:Hide()
+	pasteBack:SetParent(rosterCard)
+	pasteBack:ClearAllPoints()
+	pasteBack:SetPoint("TOPLEFT", rosterCard, "TOPLEFT", 12, -48)
+	pasteBack:SetPoint("BOTTOMRIGHT", rosterCard, "BOTTOMRIGHT", -12, 38)
+	pasteBack:SetFrameLevel((rosterCard:GetFrameLevel() or 1) + 4)
+	pasteBack:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Buttons\\WHITE8X8",
+		tile = false,
+		edgeSize = 1,
+		insets = { left = 1, right = 1, top = 1, bottom = 1 },
+	})
+	pasteBack:SetBackdropColor(0.08, 0.08, 0.09, 1)
+	pasteBack:SetBackdropBorderColor(0.30, 0.30, 0.32, 1)
+	pasteBack:Show()
+	local function fitPaste()
+		local width = pasteScroll:GetWidth() or 0
+		if width < 40 then
+			width = (rosterCard:GetWidth() or 0) - 40
+		end
+		if width > 40 then
+			paste:SetWidth(width)
+		end
+	end
+	if not pasteScroll.skfFit then
+		pasteScroll.skfFit = true
+		pasteScroll:SetScript("OnSizeChanged", function(self, width)
+			if rosterCard and pasteBack:GetParent() == rosterCard and width and width > 40 then
+				paste:SetWidth(width)
+			end
+		end)
+	end
+	fitPaste()
+	local importM = moveOnto(importBtn, rosterCard)
+	if importM then
+		importM:SetPoint("BOTTOMLEFT", rosterCard, "BOTTOMLEFT", 10, 8)
+		importM:SetFrameLevel((rosterCard:GetFrameLevel() or 1) + 5)
+	end
+	local statusM = moveOnto(setupStatus, rosterCard)
+	if statusM and importM then
+		statusM:ClearAllPoints()
+		statusM:SetPoint("LEFT", importM, "RIGHT", 8, 0)
+		statusM:SetPoint("RIGHT", rosterCard, "RIGHT", -8, 0)
+	end
+	listStep:Hide()
+	listHelp:Hide()
+	teamHead:Hide()
+	listHead:Hide()
+	teamScroll:Hide()
+	listScroll:Hide()
+	addListBtn:Hide()
+	if not moreBtn then
+		moreBtn = CreateFrame("Button", nil, setup)
+		local face = moreBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		face:SetPoint("LEFT", 8, 0)
+		face:SetPoint("RIGHT", -8, 0)
+		face:SetJustifyH("CENTER")
+		moreBtn:SetFontString(face)
+		SK.Style:FlatButton(moreBtn, "quiet")
+	end
+	moreBtn:Show()
+	moreBtn:ClearAllPoints()
+	moreBtn:SetSize(110, 14)
+	moreBtn:SetPoint("TOPLEFT", setup, "TOPLEFT", 4, -290)
+	moreBtn:SetText("More lists")
+	if not moreCard then
+		moreCard = SK.Style:Card(setup, "")
+	end
+	local continueM = moveOnto(continueBtn, setup)
+	local addM = moveOnto(addListBtn, moreCard)
+	if addM then
+		addM:SetSize(100, 22)
+		SK.Style:FlatButton(addM, "quiet")
+	end
+	if continueM then
+		continueM:SetSize(110, 22)
+		SK.Style:FlatButton(continueM, "primary")
+	end
+	local function placeInCard(widget, parent)
+		widget:SetParent(parent)
+		widget:ClearAllPoints()
+	end
+	showMoreLists = function()
+		moreBtn:SetText("More lists")
+		local want = continueBtn.skfWant and true or false
+		continueBtn:Hide()
+		addListBtn:Hide()
+		if not moreOpen then
+			moreCard:Hide()
+			listHelp:Hide()
+			teamHead:Hide()
+			listHead:Hide()
+			teamScroll:Hide()
+			listScroll:Hide()
+			if addM then
+				addM:Hide()
+			end
+			if continueM then
+				continueM:SetParent(setup)
+				continueM:ClearAllPoints()
+				continueM:SetPoint("BOTTOMRIGHT", setup, "BOTTOMRIGHT", 0, 0)
+				continueM:SetShown(want)
+			end
+			return
+		end
+		moreCard:Show()
+		moreCard:ClearAllPoints()
+		moreCard:SetPoint("TOPLEFT", setup, "TOPLEFT", 0, -312)
+		moreCard:SetPoint("TOPRIGHT", setup, "TOPRIGHT", 0, -312)
+		moreCard:SetHeight(176)
+		placeInCard(listHelp, moreCard)
+		listHelp:SetPoint("TOPLEFT", moreCard, "TOPLEFT", 10, -10)
+		listHelp:SetPoint("TOPRIGHT", moreCard, "TOPRIGHT", -10, -10)
+		listHelp:Show()
+		placeInCard(teamHead, moreCard)
+		teamHead:SetPoint("TOPLEFT", moreCard, "TOPLEFT", 10, -46)
+		teamHead:Show()
+		placeInCard(listHead, moreCard)
+		listHead:SetPoint("TOPLEFT", moreCard, "TOPLEFT", 230, -46)
+		listHead:Show()
+		placeInCard(teamScroll, moreCard)
+		teamScroll:SetPoint("TOPLEFT", moreCard, "TOPLEFT", 10, -64)
+		teamScroll:SetSize(200, 72)
+		teamScroll:Show()
+		placeInCard(listScroll, moreCard)
+		listScroll:SetPoint("TOPLEFT", moreCard, "TOPLEFT", 230, -64)
+		listScroll:SetSize(210, 72)
+		listScroll:Show()
+		if addM then
+			addM:ClearAllPoints()
+			addM:SetPoint("TOPLEFT", listScroll, "BOTTOMLEFT", 0, -6)
+			addM:Show()
+		end
+		if continueM then
+			continueM:SetParent(moreCard)
+			continueM:ClearAllPoints()
+			continueM:SetPoint("TOPLEFT", teamScroll, "BOTTOMLEFT", 0, -6)
+			continueM:SetShown(want)
+		end
+	end
+	moreBtn:SetScript("OnClick", function()
+		moreOpen = not moreOpen
+		showMoreLists()
+	end)
+	showMoreLists()
+	local function flatCopy(button, kind)
+		local parent = button:GetParent()
+		local count = button.GetNumPoints and button:GetNumPoints() or 0
+		local points = {}
+		for i = 1, count do
+			points[i] = { button:GetPoint(i) }
+		end
+		local w, h = button:GetWidth(), button:GetHeight()
+		local mirror = moveOnto(button, parent)
+		if not mirror then
+			return
+		end
+		mirror:ClearAllPoints()
+		for i = 1, #points do
+			local point, rel, relPoint, x, y = points[i][1], points[i][2], points[i][3], points[i][4], points[i][5]
+			if point and rel then
+				mirror:SetPoint(point, rel, relPoint, x, y)
+			elseif point then
+				mirror:SetPoint(point, x or 0, y or 0)
+			end
+		end
+		if w and h and w > 1 and h > 1 then
+			mirror:SetSize(w, h)
+		end
+		SK.Style:FlatButton(mirror, kind)
+	end
+	flatCopy(endBtn, "quiet")
+	flatCopy(unlockBtn, "quiet")
+	flatCopy(teamBar, "quiet")
+	flatCopy(listPick, "quiet")
+	if frame:IsShown() then
+		refresh()
+	end
+end
+applyList()
+SK.UI:RegisterChrome(applyList)

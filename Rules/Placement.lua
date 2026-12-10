@@ -317,7 +317,11 @@ function SK.Rules.Placement.BidDrop(placed, winner, bidders, mode)
 		end
 	end
 	if not dest then
-		dest = maxPos() + 1
+		if mode == "below" then
+			dest = maxPos() + 1
+		else
+			dest = hole
+		end
 	end
 	winnerRow.position = dest
 	table.insert(rest, winnerRow)

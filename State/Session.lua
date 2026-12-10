@@ -2,7 +2,7 @@ SK = SK or {}
 SK.Session = SK.Session or {}
 
 local function samePlayer(name)
-	if type(name) ~= "string" or name == "" then
+	if SK.Secret(name) or type(name) ~= "string" or name == "" then
 		return false
 	end
 	local mine = SK.ShortName(UnitName("player") or "")
@@ -13,10 +13,14 @@ local function samePlayer(name)
 end
 
 local function methodIsMaster(method)
+	if SK.Secret(method) then
+		return false
+	end
 	if method == "master" or method == "masterlooter" then
 		return true
 	end
-	if Enum and Enum.LootMethod and method == Enum.LootMethod.Masterlooter then
+	local masterEnum = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter
+	if masterEnum ~= nil and not SK.Secret(masterEnum) and method == masterEnum then
 		return true
 	end
 	return type(method) == "number" and method == 2
@@ -39,15 +43,22 @@ local function raidSlotIsPlayer(index)
 	end
 	if GetRaidRosterInfo then
 		local name = GetRaidRosterInfo(index)
-		if type(name) == "string" and name ~= "" then
+		if not SK.Secret(name) and type(name) == "string" and name ~= "" then
 			return samePlayer(name)
 		end
 	end
 	return nil
 end
 
+local function isZero(value)
+	if SK.Secret(value) then
+		return false
+	end
+	return value == 0
+end
+
 local function playerIsListedMaster(partyId, raidId)
-	if partyId == 0 or raidId == 0 then
+	if isZero(partyId) or isZero(raidId) then
 		return true
 	end
 	if IsInRaid and IsInRaid() then
@@ -59,10 +70,10 @@ local function playerIsListedMaster(partyId, raidId)
 		if byPartyNumber ~= nil then
 			return byPartyNumber
 		end
-		if type(raidId) == "string" and samePlayer(raidId) then
+		if type(raidId) == "string" and not SK.Secret(raidId) and samePlayer(raidId) then
 			return true
 		end
-		if type(partyId) == "string" and samePlayer(partyId) then
+		if type(partyId) == "string" and not SK.Secret(partyId) and samePlayer(partyId) then
 			return true
 		end
 		return nil
@@ -74,7 +85,7 @@ local function playerIsListedMaster(partyId, raidId)
 	if byUnit ~= nil then
 		return byUnit
 	end
-	if type(partyId) == "string" and partyId ~= "" then
+	if type(partyId) == "string" and partyId ~= "" and not SK.Secret(partyId) then
 		return samePlayer(partyId)
 	end
 	local byRaidUnit = unitIsPlayer(raidId)
@@ -84,10 +95,24 @@ local function playerIsListedMaster(partyId, raidId)
 	return nil
 end
 
+local function plainFlag(value)
+	if SK.Secret(value) then
+		return nil
+	end
+	if value == true then
+		return true
+	end
+	if value == false then
+		return false
+	end
+	return nil
+end
+
 local function masterLooterIsPlayer()
 	if IsMasterLooter then
 		local ok, isMaster = pcall(IsMasterLooter)
-		if ok and isMaster then
+		local flag = ok and plainFlag(isMaster) or nil
+		if flag == true then
 			return true
 		end
 	end
@@ -111,14 +136,125 @@ function SK.Session:IsMasterLooter()
 end
 
 function SK.Session:IsOfficer()
-	if not IsInGroup or not IsInGroup() then
+	if not IsInGroup then
+		return true
+	end
+	local ok, grouped = pcall(IsInGroup)
+	if not ok or SK.Secret(grouped) or not grouped then
 		return true
 	end
 	local isMaster = masterLooterIsPlayer()
 	if isMaster ~= nil then
 		return isMaster
 	end
-	return UnitIsGroupLeader("player") and true or false
+	if not UnitIsGroupLeader then
+		return false
+	end
+	local leadOk, leader = pcall(UnitIsGroupLeader, "player")
+	if not leadOk or SK.Secret(leader) then
+		return false
+	end
+	return leader and true or false
+end
+
+local function namesMatch(a, b)
+	a = string.lower(SK.ShortName(a or ""))
+	b = string.lower(SK.ShortName(b or ""))
+	return a ~= "" and a == b
+end
+
+local function rosterName(index)
+	if type(index) ~= "number" or index <= 0 then
+		return nil
+	end
+	if GetRaidRosterInfo then
+		local name = GetRaidRosterInfo(index)
+		if not SK.Secret(name) and type(name) == "string" and name ~= "" then
+			return name
+		end
+	end
+	if UnitName then
+		local name = UnitName("raid" .. index)
+		if not SK.Secret(name) and type(name) == "string" and name ~= "" then
+			return name
+		end
+	end
+	return nil
+end
+
+function SK.Session:SenderIsOfficer(sender)
+	sender = SK.ShortName(sender or "")
+	if sender == "" then
+		return false
+	end
+	if IsMasterLooter then
+		local ok, isMaster = pcall(IsMasterLooter)
+		if ok and plainFlag(isMaster) == true then
+			return namesMatch(sender, UnitName("player"))
+		end
+	end
+	local method, partyId, raidId
+	if C_PartyInfo and C_PartyInfo.GetLootMethod then
+		local ok, found, party, raid = pcall(C_PartyInfo.GetLootMethod)
+		if ok and methodIsMaster(found) then
+			method, partyId, raidId = found, party, raid
+		end
+	end
+	if not method and GetLootMethod then
+		local found, party, raid = GetLootMethod()
+		if methodIsMaster(found) then
+			method, partyId, raidId = found, party, raid
+		end
+	end
+	if method then
+		if isZero(partyId) or isZero(raidId) then
+			return namesMatch(sender, UnitName("player"))
+		end
+		local name
+		if IsInRaid and IsInRaid() then
+			name = rosterName(raidId) or rosterName(partyId)
+			if not name and not SK.Secret(raidId) and type(raidId) == "string" and raidId ~= "" then
+				name = raidId
+			end
+			if not name and not SK.Secret(partyId) and type(partyId) == "string" and partyId ~= "" then
+				name = partyId
+			end
+		elseif not SK.Secret(partyId) and type(partyId) == "number" and partyId > 0 and UnitName then
+			name = UnitName("party" .. partyId)
+		elseif not SK.Secret(partyId) and type(partyId) == "string" and partyId ~= "" then
+			name = partyId
+		end
+		if type(name) == "string" and name ~= "" then
+			return namesMatch(sender, name)
+		end
+		return false
+	end
+	if UnitIsGroupLeader and UnitIsGroupLeader("player") and namesMatch(sender, UnitName("player")) then
+		return true
+	end
+	if IsInRaid and IsInRaid() and GetNumGroupMembers and GetRaidRosterInfo then
+		local count = GetNumGroupMembers()
+		if type(count) == "number" and count > 0 then
+			for i = 1, count do
+				local name, rank = GetRaidRosterInfo(i)
+				if rank == 2 and type(name) == "string" and namesMatch(sender, name) then
+					return true
+				end
+			end
+		end
+	end
+	if IsInGroup and IsInGroup() and not (IsInRaid and IsInRaid()) and UnitName and UnitIsGroupLeader then
+		local count = GetNumGroupMembers and GetNumGroupMembers() or 0
+		if type(count) == "number" then
+			for i = 1, count do
+				local unit = "party" .. i
+				if UnitIsGroupLeader(unit) and namesMatch(sender, UnitName(unit)) then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 function SK.Session:IsSeeding()
@@ -393,7 +529,7 @@ function SK.Session:PendingItems()
 		local count = GetNumLootItems() or 0
 		for index = 1, count do
 			local link = GetLootSlotLink(index)
-			if type(link) == "string" and string.find(link, "item:", 1, true) and self:MeetsLootThreshold(link, index) then
+			if not SK.Secret(link) and type(link) == "string" and string.find(link, "item:", 1, true) and self:MeetsLootThreshold(link, index) then
 				add({ link = link, raw = link })
 			end
 		end
@@ -913,7 +1049,7 @@ function SK.Session:Respond(name, choice, roll, source, positionHint)
 	end
 	local choices = self:ChoicesFor(name)
 	local hintedBid = choice == "Bid" and type(positionHint) == "string" and positionHint ~= ""
-	if not SK.Rules.Priority.Allows(choices, choice) and not hintedBid then
+	if not SK.Rules.Priority.Allows(choices, choice) then
 		if SK.Debug then
 			SK.Debug:Line("Session", "ignore", name .. " " .. tostring(choice))
 		end
@@ -953,14 +1089,8 @@ function SK.Session:Respond(name, choice, roll, source, positionHint)
 		at = time(),
 		late = late or nil,
 	}
-	if hintedBid and positionHint == "unseeded" and not record.position then
+	if hintedBid and positionHint == "unseeded" and not record.position and record.unseeded then
 		record.unseeded = true
-	elseif hintedBid and not record.position then
-		local pos = tonumber(positionHint)
-		if pos and pos >= 1 then
-			record.position = math.floor(pos)
-			record.unseeded = false
-		end
 	end
 	if choice == "Bid" and record.roll then
 		local key = string.lower(record.name)
@@ -1183,6 +1313,72 @@ function SK.Session:LeadingLine()
 	return "Winning: none yet"
 end
 
+local function leaderClass(name, listId)
+	local row
+	if listId and SK.Teams and SK.Teams.Row then
+		row = SK.Teams:Row(listId, name)
+	end
+	if not row and SK.List and SK.List.Find then
+		row = SK.List:Find(name)
+	end
+	return row and row.class or ""
+end
+
+function SK.Session:NoteLeader(endsAt, name, choice, detail, class)
+	local view = {
+		endsAt = tonumber(endsAt) or 0,
+		name = name or "",
+		choice = choice or "",
+		detail = detail or "",
+		class = class or "",
+	}
+	local live = self:Live()
+	if live and tonumber(live.endsAt) == view.endsAt then
+		live.leaderView = view
+		self.pendingLeader = nil
+	else
+		self.pendingLeader = view
+	end
+	changed("leader")
+end
+
+function SK.Session:LeaderView()
+	local live = self:Live()
+	if not live or (live.state ~= "open" and live.state ~= "rolloff") then
+		return nil
+	end
+	if self:IsOfficer() then
+		local winner = self:Chosen()
+		if not winner or not winner.name or winner.name == "" then
+			return nil
+		end
+		local detail = ""
+		if winner.choice == "Bid" then
+			if winner.unseeded or not winner.position then
+				detail = "unseeded"
+			else
+				detail = tostring(winner.position)
+			end
+		elseif winner.roll then
+			detail = tostring(winner.roll)
+		end
+		return {
+			name = winner.name,
+			choice = winner.choice or "",
+			detail = detail,
+			class = leaderClass(winner.name, live.listId),
+		}
+	end
+	local view = live.leaderView
+	if type(view) ~= "table" or view.name == nil or view.name == "" then
+		return nil
+	end
+	if tonumber(view.endsAt) ~= tonumber(live.endsAt) then
+		return nil
+	end
+	return view
+end
+
 local function copyResponses(list)
 	local out = {}
 	for i = 1, #list do
@@ -1316,35 +1512,39 @@ end
 local enteredAt = 0
 
 local function inGroup()
-	if IsInRaid and IsInRaid() then
-		return true
+	if IsInRaid then
+		local ok, raid = pcall(IsInRaid)
+		if ok and not SK.Secret(raid) and raid then
+			return true
+		end
 	end
-	if IsInGroup and IsInGroup() then
-		return true
+	if IsInGroup then
+		local ok, grouped = pcall(IsInGroup)
+		if ok and not SK.Secret(grouped) and grouped then
+			return true
+		end
 	end
 	return false
 end
 
-local function inInstance()
+local function instanceKind()
 	if not GetInstanceInfo then
-		return false
+		return nil
 	end
 	local ok, _, kind = pcall(GetInstanceInfo)
-	if not ok then
-		return false
+	if not ok or SK.Secret(kind) or type(kind) ~= "string" then
+		return nil
 	end
+	return kind
+end
+
+local function inInstance()
+	local kind = instanceKind()
 	return kind == "raid" or kind == "party"
 end
 
 local function inRaidZone()
-	if not GetInstanceInfo then
-		return false
-	end
-	local ok, _, kind = pcall(GetInstanceInfo)
-	if not ok then
-		return false
-	end
-	return kind == "raid"
+	return instanceKind() == "raid"
 end
 
 local function raidIsOpen(session)
@@ -1378,14 +1578,19 @@ function SK.Session:CheckAway()
 		session.awaySince = nil
 		if self:IsOfficer() then
 			session.raidSawGroup = true
-			session.raidOfficer = UnitName("player")
+			local mine = UnitName("player")
+			if not SK.Secret(mine) and type(mine) == "string" and mine ~= "" then
+				session.raidOfficer = mine
+			end
 		end
 		return
 	end
 	if not session.raidSawGroup or not session.raidOfficer then
 		return
 	end
-	if session.raidOfficer ~= UnitName("player") then
+	local officer = session.raidOfficer
+	local mine = UnitName("player")
+	if SK.Secret(officer) or SK.Secret(mine) or officer ~= mine then
 		return
 	end
 	if not raidIsOpen(session) then
@@ -1636,6 +1841,7 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 	end
 	if state == "clear" or not link or link == "" then
 		db().live = nil
+		self.pendingLeader = nil
 		changed("remote")
 		return
 	end
@@ -1656,6 +1862,7 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 	if (type(shown) ~= "string" or shown == "") and type(link) == "string" and not string.find(link, "|H", 1, true) then
 		shown = link
 	end
+	local pending = self.pendingLeader
 	db().live = {
 		link = info.link or link,
 		name = shown or "Loading item...",
@@ -1673,6 +1880,10 @@ function SK.Session:ApplyRemote(state, endsAt, tier, names, link)
 		teamId = teamId ~= "" and teamId or nil,
 		teamName = SK.Teams and SK.Teams:TeamName() or nil,
 	}
+	if pending and tonumber(pending.endsAt) == ends then
+		db().live.leaderView = pending
+	end
+	self.pendingLeader = nil
 	changed("remote")
 	if SK.UI and SK.UI.ShowRollPopup then
 		SK.UI.ShowRollPopup("remote")
@@ -1685,6 +1896,9 @@ function SK.Session:LockRaid()
 	end
 	if self:IsLocked() then
 		return "The raid is already locked."
+	end
+	if SK.Sync and SK.Sync.BeginBatch then
+		SK.Sync:BeginBatch()
 	end
 	local grouped = IsInGroup and IsInGroup()
 	local raid = SK.Roster and SK.Roster.Members and SK.Roster:Members() or {}
@@ -1776,6 +1990,9 @@ function SK.Session:LockRaid()
 	SK.Events:Fire("SK_LIST_CHANGED", "reconcile")
 	if SK.Debug then
 		SK.Debug:Line("Reconcile", "lock", session.raidId)
+	end
+	if SK.Sync and SK.Sync.EndBatch then
+		SK.Sync:EndBatch()
 	end
 	return nil
 end
@@ -1949,34 +2166,52 @@ local suppressBagAdd = false
 local function masterLootOn()
 	if IsMasterLooter then
 		local ok, isMaster = pcall(IsMasterLooter)
-		if ok and isMaster then
+		if ok and plainFlag(isMaster) == true then
 			return true
 		end
 	end
 	if C_PartyInfo and C_PartyInfo.GetLootMethod and Enum and Enum.LootMethod then
 		local ok, method = pcall(C_PartyInfo.GetLootMethod)
-		if ok and method == Enum.LootMethod.Masterlooter then
+		if ok and methodIsMaster(method) then
 			return true
 		end
 	end
 	if GetLootMethod then
-		return GetLootMethod() == "master"
+		local ok, method = pcall(GetLootMethod)
+		if ok and not SK.Secret(method) and method == "master" then
+			return true
+		end
 	end
 	return false
 end
 
+local function plainLootLink(slot)
+	if type(GetLootSlotLink) ~= "function" then
+		return nil
+	end
+	local ok, link = pcall(GetLootSlotLink, slot)
+	if not ok or SK.Secret(link) or type(link) ~= "string" or link == "" then
+		return nil
+	end
+	return link
+end
+
 local function lootSlotIsItem(slot)
-	if not GetLootSlotLink or not GetLootSlotLink(slot) then
+	if not plainLootLink(slot) then
 		return false
 	end
 	if not GetLootSlotType then
 		return true
 	end
-	local kind = GetLootSlotType(slot)
-	if LOOT_SLOT_ITEM and kind == LOOT_SLOT_ITEM then
+	local ok, kind = pcall(GetLootSlotType, slot)
+	if not ok or SK.Secret(kind) then
 		return true
 	end
-	return kind == 1
+	local itemKind = LOOT_SLOT_ITEM
+	if itemKind ~= nil and not SK.Secret(itemKind) then
+		return kind == itemKind
+	end
+	return true
 end
 
 local function slotQuality(link, info)
@@ -2013,17 +2248,24 @@ function SK.Session:LootThreshold()
 end
 
 local function knownQuality(link, slot, known)
-	if type(known) == "number" then
+	if not SK.Secret(known) and type(known) == "number" then
 		return known
 	end
 	if slot and GetLootSlotInfo then
 		local ok, _, _, _, fourth, fifth = pcall(GetLootSlotInfo, slot)
 		if ok then
-			if type(fifth) == "number" and fifth >= 0 and fifth <= 7 then
-				return fifth
+			local function qualityNumber(value)
+				if SK.Secret(value) or type(value) ~= "number" then
+					return nil
+				end
+				if value >= 0 and value <= 7 then
+					return value
+				end
+				return nil
 			end
-			if type(fourth) == "number" and fourth >= 0 and fourth <= 7 then
-				return fourth
+			local quality = qualityNumber(fifth) or qualityNumber(fourth)
+			if quality then
+				return quality
 			end
 		end
 	end
@@ -2047,10 +2289,16 @@ local function lootingBoss()
 		return false
 	end
 	local kind = UnitClassification and UnitClassification("target")
+	if SK.Secret(kind) then
+		return false
+	end
 	if kind == "worldboss" then
 		return true
 	end
 	local level = UnitLevel and UnitLevel("target")
+	if SK.Secret(level) then
+		return false
+	end
 	return level == -1
 end
 
@@ -2065,7 +2313,7 @@ function SK.Session:AnnounceBossLoot()
 	local slots = GetNumLootItems and GetNumLootItems() or 0
 	for slot = 1, slots do
 		if lootSlotIsItem(slot) then
-			local link = GetLootSlotLink(slot)
+			local link = plainLootLink(slot)
 			local info = SK.Item.Describe(link)
 			local shown = info.link or link
 			if self:MeetsLootThreshold(link, slot) and type(shown) == "string" and shown ~= "" then
@@ -2076,7 +2324,7 @@ function SK.Session:AnnounceBossLoot()
 end
 
 local function itemNumber(link)
-	if type(link) ~= "string" then
+	if SK.Secret(link) or type(link) ~= "string" then
 		return nil
 	end
 	return tonumber(string.match(link, "item:(%d+)"))
@@ -2092,6 +2340,10 @@ dropCopiesSeen = function(itemID)
 	return seen
 end
 
+local watchLoot
+local lootWatchCount = nil
+local lootWatchLinks = {}
+
 local function rememberCorpse(fresh)
 	if fresh then
 		corpseSlots = {}
@@ -2104,9 +2356,10 @@ local function rememberCorpse(fresh)
 	local slots = GetNumLootItems and GetNumLootItems() or 0
 	for slot = 1, slots do
 		if lootSlotIsItem(slot) and not corpseSlots[slot] then
-			corpseSlots[slot] = GetLootSlotLink(slot)
+			corpseSlots[slot] = plainLootLink(slot)
 		end
 	end
+	watchLoot()
 end
 
 local function untakenSlot(itemID)
@@ -2120,33 +2373,85 @@ end
 
 local giveHooked = false
 
+function watchLoot()
+	lootWatchLinks = {}
+	lootWatchCount = nil
+	if type(GetNumLootItems) ~= "function" then
+		return
+	end
+	local ok, count = pcall(GetNumLootItems)
+	if not ok then
+		return
+	end
+	lootWatchCount = count or 0
+	if type(GetLootSlotLink) ~= "function" then
+		return
+	end
+	for slot = 1, lootWatchCount do
+		local link = plainLootLink(slot)
+		if link then
+			lootWatchLinks[slot] = link
+		end
+	end
+end
+
+local function readSlot(slot)
+	local count = nil
+	local link = nil
+	if type(GetNumLootItems) == "function" then
+		local ok, value = pcall(GetNumLootItems)
+		if ok then
+			count = value or 0
+		end
+	end
+	if type(slot) == "number" and type(GetLootSlotLink) == "function" then
+		link = plainLootLink(slot)
+	end
+	return count, link
+end
+
+local function giveSucceeded(slot, beforeCount, beforeLink)
+	if type(slot) ~= "number" then
+		return false
+	end
+	local afterCount, afterLink = readSlot(slot)
+	if type(beforeCount) == "number" and type(afterCount) == "number" and afterCount < beforeCount then
+		return true
+	end
+	local beforeItem = type(beforeLink) == "string" and beforeLink ~= ""
+	local afterItem = type(afterLink) == "string" and afterLink ~= ""
+	if beforeItem and not afterItem then
+		return true
+	end
+	if beforeItem and afterItem and afterLink ~= beforeLink then
+		return true
+	end
+	if type(GetNumLootItems) ~= "function" and type(GetLootSlotLink) ~= "function" then
+		return true
+	end
+	return false
+end
+
+local function noteSuccessfulGive(slot, beforeCount, beforeLink)
+	if giveSucceeded(slot, beforeCount, beforeLink) then
+		corpseAssigned[slot] = true
+	end
+	watchLoot()
+end
+
+local hookedGive = nil
+
 local function hookGiveMasterLoot()
-	if type(GiveMasterLoot) ~= "function" then
+	if type(GiveMasterLoot) ~= "function" or type(hooksecurefunc) ~= "function" then
 		return
 	end
-	if type(hooksecurefunc) == "function" then
-		if giveHooked then
-			return
-		end
-		giveHooked = true
-		hooksecurefunc("GiveMasterLoot", function(slot)
-			if type(slot) == "number" then
-				corpseAssigned[slot] = true
-			end
-		end)
+	if hookedGive == GiveMasterLoot then
 		return
 	end
-	if GiveMasterLoot == wrappedGive then
-		return
-	end
-	local original = GiveMasterLoot
-	wrappedGive = function(slot, candidate, ...)
-		if type(slot) == "number" then
-			corpseAssigned[slot] = true
-		end
-		return original(slot, candidate, ...)
-	end
-	GiveMasterLoot = wrappedGive
+	hooksecurefunc("GiveMasterLoot", function(slot)
+		noteSuccessfulGive(slot, lootWatchCount, lootWatchLinks[slot])
+	end)
+	hookedGive = GiveMasterLoot
 end
 
 function SK.Session:TakeInventoryLoot(link)
@@ -2248,8 +2553,8 @@ function SK.Session:RollCorpseSlot(slot)
 	if not slot or not GetLootSlotLink then
 		return "That slot is empty."
 	end
-	local link = GetLootSlotLink(slot)
-	if type(link) ~= "string" or link == "" then
+	local link = plainLootLink(slot)
+	if not link then
 		return "That slot is empty."
 	end
 	local live = self:Live()
@@ -2285,6 +2590,7 @@ function SK.Session:RollCorpseSlot(slot)
 end
 
 local function takeSlot(slot)
+	watchLoot()
 	if corpseTaken[slot] or corpseAssigned[slot] then
 		return
 	end
@@ -2395,7 +2701,10 @@ local function noteOfficer()
 	end
 	local session = SK.Saved:Session()
 	if nowOfficer then
-		session.raidOfficer = UnitName("player")
+		local mine = UnitName("player")
+		if not SK.Secret(mine) and type(mine) == "string" and mine ~= "" then
+			session.raidOfficer = mine
+		end
 		session.raidSawGroup = true
 		if SK.Session:IsLocked() and SK.Sync and SK.Sync.Broadcast then
 			SK.Sync:Broadcast()

@@ -116,6 +116,29 @@ DEFAULT_CHAT_FRAME = {
 print = function()
 end
 
+hooksecurefunc = function(target, method, fn)
+	if type(target) == "string" and type(method) == "function" then
+		fn = method
+		method = target
+		target = _G
+	end
+	if type(target) ~= "table" or type(method) ~= "string" or type(fn) ~= "function" then
+		return
+	end
+	local original = target[method]
+	if type(original) ~= "function" then
+		return
+	end
+	target[method] = function(...)
+		local results = { pcall(original, ...) }
+		if not results[1] then
+			error(results[2], 0)
+		end
+		fn(...)
+		return unpack(results, 2)
+	end
+end
+
 applyGroup()
 
 local files = {
@@ -133,6 +156,7 @@ local files = {
 	"Rules/Placement.lua",
 	"Rules/Reconcile.lua",
 	"IO/Chat.lua",
+	"IO/Preselect.lua",
 	"IO/Sync.lua",
 	"IO/Gargul.lua",
 	"IO/Trade.lua",
@@ -232,6 +256,33 @@ test("bid beats a higher MS roll", function()
 	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
 end)
 
+test("the roll popup names the current highest roll", function()
+	local session = SK.Saved:Session()
+	session.live = {
+		state = "open",
+		endsAt = time() + 60,
+		responses = {
+			{ name = "Rust Bolt", choice = "MS", roll = 94 },
+			{ name = "Ageous Stabstrong", choice = "MS", roll = 92 },
+			{ name = "Mega Carry", choice = "MS", roll = 91 },
+			{ name = "Kadd Feral", choice = "MS", roll = 86 },
+		},
+		seeding = false,
+	}
+	assert(SK.Session:LeadingLine() == "Winning: Rust Bolt, MS, roll 94", SK.Session:LeadingLine())
+	session.live.responses[2].roll = 99
+	assert(SK.Session:LeadingLine() == "Winning: Ageous Stabstrong, MS, roll 99", SK.Session:LeadingLine())
+	session.live.responses[1].choice = "OS"
+	session.live.responses[1].roll = 100
+	assert(SK.Session:LeadingLine() == "Winning: Ageous Stabstrong, MS, roll 99", SK.Session:LeadingLine())
+	session.live.responses[1].choice = "MS"
+	session.live.responses[1].roll = 94
+	session.live.responses[2].roll = 94
+	assert(SK.Session:LeadingLine() == "Tie: Ageous Stabstrong, Rust Bolt, MS, roll 94", SK.Session:LeadingLine())
+	session.live = nil
+	assert(SK.Session:LeadingLine() == "", SK.Session:LeadingLine())
+end)
+
 test("MS beats OS", function()
 	local decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "OS", roll = 99 },
@@ -248,6 +299,57 @@ test("a duplicate roll cannot win", function()
 	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
 end)
 
+test("a tied OS starts a re-roll and a lower roll stays out", function()
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	local decision = SK.Rules.Priority.Decide({
+		{ name = "Ageous Stabstrong", choice = "OS", roll = 75, position = 4 },
+		{ name = "Dizzy Ishungry", choice = "OS", roll = 75, position = 5 },
+		{ name = "Thefahnz Dafahnz", choice = "OS", roll = 64, unseeded = true },
+		{ name = "Taught Rootbloom", choice = "OS", roll = 63 },
+		{ name = "Kadd Feral", choice = "OS", roll = 41 },
+	}, true, nil)
+	assert(not decision.winner, decision.winner and decision.winner.name)
+	assert(decision.tie and decision.tie.tier == "OS", decision.tie and decision.tie.tier)
+	local tied = {}
+	for i = 1, #decision.tie.names do
+		tied[decision.tie.names[i].name] = true
+	end
+	assert(tied["Ageous Stabstrong"] and tied["Dizzy Ishungry"], "the 75s were not both in the re-roll")
+	assert(not tied["Thefahnz Dafahnz"], "the 64 joined the re-roll")
+	local session = SK.Saved:Session()
+	session.live = {
+		state = "open",
+		name = "Chitinous Plate Legguards",
+		endsAt = time() + 5,
+		duration = 15,
+		seeding = true,
+		responses = {
+			{ name = "Ageous Stabstrong", choice = "OS", roll = 75, position = 4 },
+			{ name = "Dizzy Ishungry", choice = "OS", roll = 75, position = 5 },
+			{ name = "Thefahnz Dafahnz", choice = "OS", roll = 64, unseeded = true },
+			{ name = "Taught Rootbloom", choice = "OS", roll = 63 },
+			{ name = "Kadd Feral", choice = "OS", roll = 41 },
+		},
+	}
+	SK.Session:CloseTimer()
+	local live = SK.Session:Live()
+	assert(live.state == "rolloff", tostring(live.state))
+	assert(said[#said] == "Tie: Ageous Stabstrong, Dizzy Ishungry, OS, roll 75. Re-roll. 15 seconds.", tostring(said[#said]))
+	SK.Session:Respond("Ageous Stabstrong", "OS", 20, "roll")
+	SK.Session:Respond("Dizzy Ishungry", "OS", 40, "roll")
+	SK.Session:CloseTimer()
+	local chosen = SK.Session:Chosen()
+	assert(chosen and chosen.name == "Dizzy Ishungry", chosen and chosen.name)
+	assert(chosen.roll == 40, tostring(chosen and chosen.roll))
+	assert(said[#said - 2] == "Re-roll: Ageous Stabstrong, OS, roll 20.", tostring(said[#said - 2]))
+	assert(said[#said - 1] == "Re-roll: Dizzy Ishungry, OS, roll 40.", tostring(said[#said - 1]))
+	assert(said[#said] == "Winner: Dizzy Ishungry, OS, roll 40.", tostring(said[#said]))
+	session.live = nil
+end)
+
 test("an unseeded MS beats a placed MS while seeding", function()
 	local decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "MS", roll = 1, unseeded = true },
@@ -256,18 +358,24 @@ test("an unseeded MS beats a placed MS while seeding", function()
 	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
 end)
 
-test("an unseeded bid beats a seeded bid while seeding", function()
+test("a seeded bid beats an unseeded bid and an unseeded roll while seeding", function()
 	local decision = SK.Rules.Priority.Decide({
 		{ name = "Ann", choice = "Bid", roll = 4, unseeded = true },
 		{ name = "Bob", choice = "Bid", position = 1 },
 		{ name = "Cal", choice = "MS", roll = 100, position = 2 },
 	}, true, nil)
-	assert(decision.winner.name == "Ann", decision.winner and decision.winner.name)
+	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
 	local names = {}
 	for i = 1, #decision.ordered do
 		names[i] = decision.ordered[i].name
 	end
-	assert(table.concat(names, ",") == "Ann,Bob,Cal", table.concat(names, ","))
+	assert(table.concat(names, ",") == "Bob,Ann,Cal", table.concat(names, ","))
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "MS", roll = 100, unseeded = true },
+		{ name = "Bob", choice = "Bid", position = 4 },
+	}, true, nil)
+	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
+	assert(decision.winner.choice == "Bid")
 end)
 
 test("the highest unseeded bid roll wins and a tie becomes a roll-off", function()
@@ -275,6 +383,11 @@ test("the highest unseeded bid roll wins and a tie becomes a roll-off", function
 		{ name = "Ann", choice = "Bid", roll = 12, unseeded = true },
 		{ name = "Bob", choice = "Bid", roll = 80, unseeded = true },
 		{ name = "Cal", choice = "Bid", roll = 90, position = 1 },
+	}, true, nil)
+	assert(decision.winner.name == "Cal", decision.winner and decision.winner.name)
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", roll = 12, unseeded = true },
+		{ name = "Bob", choice = "Bid", roll = 80, unseeded = true },
 	}, true, nil)
 	assert(decision.winner.name == "Bob", decision.winner and decision.winner.name)
 	decision = SK.Rules.Priority.Decide({
@@ -350,7 +463,15 @@ test("bid drop sends the winner last and leaves a holder in place", function()
 	end
 	assert(byName.Ann == 1, tostring(byName.Ann))
 	assert(byName.Bob == 3, tostring(byName.Bob))
-	assert(byName.Cal == 4, tostring(byName.Cal))
+	assert(byName.Cal == 2, tostring(byName.Cal))
+	local seen = {}
+	for i = 1, #moved do
+		assert(not seen[moved[i].position], "duplicate position")
+		seen[moved[i].position] = true
+	end
+	for pos = 1, #moved do
+		assert(seen[pos], "gap at " .. pos)
+	end
 end)
 
 test("a sole bidder goes last", function()
@@ -365,6 +486,131 @@ test("a sole bidder goes last", function()
 	end
 	assert(byName.Cal == 2, tostring(byName.Cal))
 	assert(byName.Ann == 1, tostring(byName.Ann))
+end)
+
+test("minus one swaps with the next person and a holder stays put", function()
+	local placed = {
+		{ name = "Ann", position = 1 },
+		{ name = "Bob", position = 2 },
+		{ name = "Cal", position = 3, hold = true },
+	}
+	local moved = SK.Rules.Placement.BidDrop(placed, "Ann", {}, "down")
+	local byName = {}
+	for i = 1, #moved do
+		byName[moved[i].name] = moved[i].position
+	end
+	assert(byName.Ann == 2, tostring(byName.Ann))
+	assert(byName.Bob == 1, tostring(byName.Bob))
+	assert(byName.Cal == 3, tostring(byName.Cal))
+	placed = {
+		{ name = "Ann", position = 1 },
+		{ name = "Bob", position = 2 },
+		{ name = "Cal", position = 3, hold = true },
+	}
+	moved = SK.Rules.Placement.BidDrop(placed, "Bob", {}, "down")
+	byName = {}
+	for i = 1, #moved do
+		byName[moved[i].name] = moved[i].position
+	end
+	assert(byName.Bob == 2, tostring(byName.Bob))
+	assert(byName.Cal == 3, tostring(byName.Cal))
+end)
+
+test("an MS win uses that roll's list behavior", function()
+	clearList()
+	add("Ann", "Warrior")
+	add("Bob", "Mage")
+	SK.List:Find("Ann").position = 1
+	SK.List:Find("Bob").position = 2
+	SK.Teams:Flush()
+	assert(SK.Settings:ListBehavior("Bid") == "last")
+	assert(SK.Settings:ListBehavior("MS") == "none")
+	assert(SK.Settings:ListBehavior("OS") == "none")
+	SK.Settings:SetListBehavior("MS", "down")
+	assert(SK.Settings:ListBehavior("MS") == "down")
+	assert(SK.Settings:PackListBehavior() == "ldn", SK.Settings:PackListBehavior())
+	openLive()
+	local live = SK.Session:Live()
+	live.name = "Sword"
+	SK.Session:Respond("Ann", "MS", 90, "roll")
+	SK.Session:CloseTimer()
+	local err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(SK.List:Find("Ann").position == 2, tostring(SK.List:Find("Ann").position))
+	assert(SK.List:Find("Bob").position == 1, tostring(SK.List:Find("Bob").position))
+	SK.Settings:SetListBehavior("MS", "last")
+	SK.Settings:SetListBehavior("Bid", "below")
+	openLive()
+	live = SK.Session:Live()
+	live.name = "Shield"
+	SK.Session:Respond("Bob", "Bid", nil, "popup")
+	SK.Session:Respond("Ann", "Bid", nil, "popup")
+	SK.Session:CloseTimer()
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(SK.List:Find("Bob").position == 2, tostring(SK.List:Find("Bob").position))
+	assert(SK.List:Find("Ann").position == 1, tostring(SK.List:Find("Ann").position))
+	SK.Settings:SetListBehavior("Bid", "last")
+	SK.Settings:SetListBehavior("OS", "last")
+	openLive()
+	live = SK.Session:Live()
+	live.name = "Helm"
+	SK.Session:Respond("Ann", "OS", 40, "roll")
+	SK.Session:CloseTimer()
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(SK.List:Find("Ann").position == 2, tostring(SK.List:Find("Ann").position))
+	assert(SK.List:Find("Bob").position == 1, tostring(SK.List:Find("Bob").position))
+	SK.Settings:SetListBehavior("OS", "none")
+	openLive()
+	live = SK.Session:Live()
+	live.name = "Gloves"
+	SK.Session:Respond("Ann", "OS", 40, "roll")
+	SK.Session:CloseTimer()
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(SK.List:Find("Ann").position == 2, tostring(SK.List:Find("Ann").position))
+	assert(SK.List:Find("Bob").position == 1, tostring(SK.List:Find("Bob").position))
+	SK.Settings:SetListBehavior("MS", "none")
+end)
+
+test("a waiting item can be awarded to a named raider", function()
+	clearList()
+	add("Ann", "Mage")
+	add("Bob", "Warrior")
+	SK.List:Find("Ann").position = 1
+	SK.List:Find("Bob").position = 2
+	SK.Teams:Flush()
+	local session = SK.Saved:Session()
+	session.needsTrade = {}
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	local err = SK.Session:Queue("|cff0070dd|Hitem:12345|h[Test Sword]|h|r")
+	assert(not err, err or "")
+	local item = SK.Session:Waiting()[1]
+	assert(SK.Session:AwardWaiting("missing", "Ann") == "That item is not waiting.")
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	applyGroup()
+	assert(SK.Session:AwardWaiting(item.id, "Ann") == "Officer only")
+	solo()
+	err = SK.Session:AwardWaiting(item.id, "Ann")
+	assert(not err, err or "")
+	assert(#SK.Session:Waiting() == 0, tostring(#SK.Session:Waiting()))
+	assert(#session.needsTrade == 1, tostring(#session.needsTrade))
+	assert(session.needsTrade[1].winner == "Ann", session.needsTrade[1].winner)
+	assert(session.needsTrade[1].method == "Award", session.needsTrade[1].method)
+	assert(string.find(said[#said], "Ann awarded ", 1, true), tostring(said[#said]))
+	assert(string.find(said[#said], "Open trade.", 1, true), tostring(said[#said]))
+	assert(SK.List:Find("Ann").position == 1, tostring(SK.List:Find("Ann").position))
+	assert(SK.List:Find("Bob").position == 2, tostring(SK.List:Find("Bob").position))
+	local awards = SK.History:LootAwards()
+	assert(awards[1].winner == "Ann", awards[1].winner)
+	assert(awards[1].how == "Award", awards[1].how)
+	session.needsTrade = {}
 end)
 
 test("below lowest other bidder sits under that bidder", function()
@@ -605,6 +851,38 @@ test("master loot uses the raid slot even when it arrives in the party id", func
 	assert(SK.Session:IsOfficer() == false)
 end)
 
+test("the game master looter is the officer when the loot api omits the slot", function()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = "master"
+	group.lootParty = nil
+	group.lootRaid = nil
+	group.raidUnits = {}
+	applyGroup()
+	local previousParty = C_PartyInfo
+	local previousEnum = Enum
+	local previousIsMaster = IsMasterLooter
+	C_PartyInfo = {
+		GetLootMethod = function()
+			return 2
+		end,
+	}
+	Enum = { LootMethod = { Masterlooter = 2 } }
+	IsMasterLooter = function()
+		return true
+	end
+	assert(SK.Session:IsOfficer() == true)
+	IsMasterLooter = function()
+		return false
+	end
+	assert(SK.Session:IsOfficer() == false)
+	C_PartyInfo = previousParty
+	Enum = previousEnum
+	IsMasterLooter = previousIsMaster
+	solo()
+end)
+
 test("an unknown master looter leaves the leader as officer", function()
 	group.inGroup = true
 	group.inRaid = true
@@ -678,6 +956,113 @@ test("a bid winner is announced with position", function()
 	}
 	SK.Session:CloseTimer()
 	assert(said[#said] == "Winner: Garth, Bid position unseeded.", tostring(said[#said]))
+	session.live = nil
+end)
+
+local function chatWinnerName(line)
+	if type(line) ~= "string" then
+		return nil
+	end
+	return string.match(line, "^Winner: ([^,]+),")
+end
+
+local function assertChatMatchesWindow(said, expectName, expectRoll)
+	local window = SK.Session:Chosen()
+	local windowName = window and window.name or nil
+	local line = said[#said]
+	local chatName = chatWinnerName(line)
+	assert(windowName == expectName, "rolls window named " .. tostring(windowName))
+	assert(window and window.roll == expectRoll, "rolls window roll " .. tostring(window and window.roll))
+	assert(chatName == windowName, "chat [" .. tostring(line) .. "] disagrees with the rolls window [" .. tostring(windowName) .. "]")
+	assert(string.find(line, "roll " .. tostring(expectRoll), 1, true), tostring(line))
+end
+
+test("chat names the same winner as the rolls window", function()
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	local session = SK.Saved:Session()
+	session.live = {
+		state = "open",
+		name = "Onyxia Hide Backpack",
+		endsAt = time() + 10,
+		duration = 15,
+		seeding = false,
+		responses = {
+			{ name = "Rust Bolt", choice = "MS", roll = 94 },
+			{ name = "Ageous Stabstrong", choice = "MS", roll = 92 },
+			{ name = "Mega Carry", choice = "MS", roll = 91 },
+			{ name = "Kadd Feral", choice = "MS", roll = 86 },
+		},
+	}
+	assert(SK.Session:Chosen().name == "Rust Bolt", SK.Session:Chosen().name)
+	SK.Session:CloseTimer()
+	assertChatMatchesWindow(said, "Rust Bolt", 94)
+	session.live = {
+		state = "open",
+		name = "Meat",
+		endsAt = time() + 10,
+		duration = 15,
+		seeding = false,
+		responses = {
+			{ name = "Ageous Stabstrong", choice = "OS", roll = 99 },
+			{ name = "Dizzy Ishungry", choice = "MS", roll = 46 },
+		},
+	}
+	local before = #said
+	SK.Session:CloseTimer()
+	assertChatMatchesWindow(said, "Dizzy Ishungry", 46)
+	assert(chatWinnerName(said[#said]) ~= "Ageous Stabstrong", said[#said])
+	session.live = {
+		state = "open",
+		name = "Chitinous Plate Legguards",
+		endsAt = time() + 5,
+		duration = 15,
+		seeding = true,
+		responses = {
+			{ name = "Ageous Stabstrong", choice = "OS", roll = 75, position = 4 },
+			{ name = "Dizzy Ishungry", choice = "OS", roll = 75, position = 5 },
+			{ name = "Thefahnz Dafahnz", choice = "OS", roll = 64, unseeded = true },
+		},
+	}
+	SK.Session:CloseTimer()
+	assert(said[#said] == "Tie: Ageous Stabstrong, Dizzy Ishungry, OS, roll 75. Re-roll. 15 seconds.", tostring(said[#said]))
+	assert(SK.Session:Chosen() == nil, SK.Session:Chosen() and SK.Session:Chosen().name)
+	SK.Session:Respond("Ageous Stabstrong", "OS", 20, "roll")
+	SK.Session:Respond("Dizzy Ishungry", "OS", 40, "roll")
+	assert(said[#said - 1] == "Re-roll: Ageous Stabstrong, OS, roll 20.", tostring(said[#said - 1]))
+	assert(said[#said] == "Re-roll: Dizzy Ishungry, OS, roll 40.", tostring(said[#said]))
+	SK.Session:CloseTimer()
+	assertChatMatchesWindow(said, "Dizzy Ishungry", 40)
+	assert(#said > before)
+	session.live = nil
+end)
+
+test("the winner line matches the closed roll window", function()
+	local said = {}
+	SK.Events:On("SK_ANNOUNCE", function(text)
+		table.insert(said, text)
+	end)
+	local session = SK.Saved:Session()
+	session.live = {
+		state = "rolloff",
+		name = "Meat",
+		endsAt = time() + 5,
+		seeding = false,
+		rolloff = { tier = "OS", names = { ["dizzy ishungry"] = true, ["ageous stabstrong"] = true } },
+		responses = {
+			{ name = "Kadd Feral", choice = "OS", roll = 90 },
+			{ name = "Ageous Stabstrong", choice = "OS", roll = 30 },
+			{ name = "Taught Rootbloom", choice = "OS", roll = 15 },
+			{ name = "Dizzy Ishungry", choice = "OS", roll = 46 },
+		},
+	}
+	SK.Session:CloseTimer()
+	local chosen = SK.Session:Chosen()
+	assert(chosen and chosen.name == "Dizzy Ishungry", chosen and chosen.name)
+	assert(chosen.roll == 46, tostring(chosen.roll))
+	assert(said[#said] == "Winner: Dizzy Ishungry, OS, roll 46.", tostring(said[#said]))
 	session.live = nil
 end)
 
@@ -927,6 +1312,165 @@ test("blocking gargul's roll window stops that window until the raid ends", func
 	assert(SK.Saved:Session().blockGargul == nil)
 	Gargul.MasterLooterUI:draw("item:1")
 	assert(draws == 3, tostring(draws))
+	Gargul = nil
+	SK.Gargul.engine = nil
+	SK.Gargul.announced = false
+end)
+
+test("choosing skf closes gargul's master looter window and does not reopen it", function()
+	solo()
+	local draws = 0
+	local reopens = 0
+	local closed = 0
+	local reopenClosed = 0
+	Gargul = {
+		RollOff = {
+			announceStop = function()
+			end,
+			inProgress = true,
+		},
+		MasterLooterUI = {
+			draw = function()
+				draws = draws + 1
+			end,
+			drawReopenMasterLooterUIButton = function()
+				reopens = reopens + 1
+			end,
+			close = function()
+				closed = closed + 1
+				if Gargul.RollOff.inProgress then
+					Gargul.MasterLooterUI:drawReopenMasterLooterUIButton()
+				end
+			end,
+			closeReopenMasterLooterUIButton = function()
+				reopenClosed = reopenClosed + 1
+			end,
+		},
+	}
+	SK.Gargul.engine = nil
+	SK.Gargul:Install()
+	SK.Gargul:Choose("skf")
+	assert(closed == 1, tostring(closed))
+	assert(reopenClosed == 1, tostring(reopenClosed))
+	assert(reopens == 0, tostring(reopens))
+	Gargul.MasterLooterUI:draw("item:1")
+	Gargul.MasterLooterUI:drawReopenMasterLooterUIButton()
+	assert(draws == 0, tostring(draws))
+	assert(reopens == 0, tostring(reopens))
+	SK.Gargul:Choose("gargul")
+	Gargul.MasterLooterUI:draw("item:1")
+	Gargul.MasterLooterUI:drawReopenMasterLooterUIButton()
+	assert(draws == 1, tostring(draws))
+	assert(reopens == 1, tostring(reopens))
+	Gargul = nil
+	SK.Gargul.engine = nil
+	SK.Gargul.announced = false
+end)
+
+test("a missing gargul start button is not touched when the roll stops", function()
+	solo()
+	local updates = 0
+	local legendDraws = 0
+	local legendCloses = 0
+	local ready = false
+	Gargul = {
+		Interface = {
+			get = function()
+				if not ready then
+					return nil
+				end
+				return {
+					SetDisabled = function()
+					end,
+				}
+			end,
+			ShortcutKeysLegend = {
+				draw = function()
+					legendDraws = legendDraws + 1
+				end,
+				close = function()
+					legendCloses = legendCloses + 1
+				end,
+			},
+		},
+		RollOff = {
+			inProgress = true,
+			startedByMe = function()
+				return true
+			end,
+			stop = function()
+				Gargul.MasterLooterUI:updateWidgets()
+			end,
+		},
+		MasterLooterUI = {
+			updateWidgets = function()
+				local button = Gargul.Interface:get(Gargul.MasterLooterUI, "Button.Start")
+				button:SetDisabled(true)
+				updates = updates + 1
+			end,
+			close = function()
+			end,
+			closeReopenMasterLooterUIButton = function()
+			end,
+		},
+	}
+	SK.Gargul.engine = "skf"
+	SK.Gargul:Install()
+	Gargul.RollOff:stop()
+	assert(updates == 0, tostring(updates))
+	Gargul.Interface.ShortcutKeysLegend:draw()
+	assert(legendDraws == 0, tostring(legendDraws))
+	assert(legendCloses == 1, tostring(legendCloses))
+	SK.Gargul.engine = "gargul"
+	Gargul.Interface.ShortcutKeysLegend:draw()
+	assert(legendDraws == 1, tostring(legendDraws))
+	ready = true
+	Gargul.MasterLooterUI:updateWidgets()
+	assert(updates == 1, tostring(updates))
+	Gargul = nil
+	SK.Gargul.engine = nil
+	SK.Gargul.announced = false
+end)
+
+test("skf hides gargul's trade timer bar", function()
+	solo()
+	local opened = 0
+	local closed = 0
+	local refreshed = 0
+	Gargul = {
+		RollOff = {},
+		Interface = {
+			TradeTime = {
+				Overview = {
+					open = function()
+						opened = opened + 1
+					end,
+					close = function()
+						closed = closed + 1
+					end,
+					refreshNow = function()
+						refreshed = refreshed + 1
+						Gargul.Interface.TradeTime.Overview:open()
+					end,
+				},
+			},
+		},
+	}
+	SK.Gargul.engine = "skf"
+	SK.Gargul:Install()
+	assert(closed >= 1, tostring(closed))
+	local afterInstall = closed
+	Gargul.Interface.TradeTime.Overview:open()
+	Gargul.Interface.TradeTime.Overview:refreshNow()
+	assert(opened == 0, tostring(opened))
+	assert(refreshed == 0, tostring(refreshed))
+	assert(closed > afterInstall, tostring(closed))
+	SK.Gargul.engine = "gargul"
+	Gargul.Interface.TradeTime.Overview:open()
+	assert(opened == 1, tostring(opened))
+	Gargul.Interface.TradeTime.Overview:refreshNow()
+	assert(refreshed == 1, tostring(refreshed))
+	assert(opened == 2, tostring(opened))
 	Gargul = nil
 	SK.Gargul.engine = nil
 	SK.Gargul.announced = false
@@ -2154,28 +2698,29 @@ test("junk roll lines and random decisions stay inside the rules", function()
 		if not (contest and contest.active and pugMain) then
 			local unseededBids = 0
 			local unseededMs = 0
-			local unseededOs = 0
+			local seededBids = 0
 			local bids = 0
 			for i = 1, #responses do
 				local row = responses[i]
 				if row.choice ~= "Duplicate" and not row.duplicate then
-					if row.choice == "Bid" and row.unseeded then
+					if row.choice == "Bid" and row.position and not row.unseeded then
+						seededBids = seededBids + 1
+						bids = bids + 1
+					elseif row.choice == "Bid" and row.unseeded then
 						unseededBids = unseededBids + 1
 					elseif row.choice == "MS" and row.unseeded then
 						unseededMs = unseededMs + 1
-					elseif row.choice == "OS" and row.unseeded then
-						unseededOs = unseededOs + 1
 					elseif row.choice == "Bid" and row.position then
 						bids = bids + 1
 					end
 				end
 			end
-			if decision.winner and seeding and unseededBids > 0 then
+			if decision.winner and seededBids > 0 then
+				assert(decision.winner.choice == "Bid" and decision.winner.position and not decision.winner.unseeded, label(decision))
+			elseif decision.winner and seeding and unseededBids > 0 then
 				assert(decision.winner.choice == "Bid" and decision.winner.unseeded)
 			elseif decision.winner and seeding and unseededMs > 0 then
 				assert(decision.winner.choice == "MS" and decision.winner.unseeded)
-			elseif decision.winner and seeding and unseededOs > 0 then
-				assert(decision.winner.choice == "OS" and decision.winner.unseeded)
 			elseif decision.winner and bids > 0 then
 				assert(decision.winner.choice == "Bid")
 			end
@@ -2228,8 +2773,36 @@ test("random bid drops leave holders in place", function()
 			end
 		end
 		assert(#moved == count)
-		if mode ~= "below" or #bidders == 1 then
-			assert(winnerPos == maxPos, "winner " .. tostring(winnerPos) .. " max " .. tostring(maxPos))
+		if mode == "below" then
+			if #bidders == 1 then
+				assert(winnerPos == maxPos, "winner " .. tostring(winnerPos) .. " max " .. tostring(maxPos))
+			end
+		else
+			local minPos = maxPos
+			for i = 1, #moved do
+				if moved[i].position < minPos then
+					minPos = moved[i].position
+				end
+			end
+			local occupied = {}
+			for i = 1, #moved do
+				occupied[moved[i].position] = true
+			end
+			for pos = minPos, maxPos do
+				assert(occupied[pos], "gap at " .. pos)
+			end
+			local old = before[winner].position
+			local stop
+			for name, info in pairs(before) do
+				if info.hold and name ~= winner and info.position > old and (not stop or info.position < stop) then
+					stop = info.position
+				end
+			end
+			if stop then
+				assert(winnerPos == stop - 1, winner .. " stopped at " .. tostring(winnerPos) .. " holder " .. tostring(stop))
+			else
+				assert(winnerPos == maxPos, "winner " .. tostring(winnerPos) .. " max " .. tostring(maxPos))
+			end
 		end
 	end
 end)
@@ -2433,6 +3006,219 @@ test("boss loot announce sends one raid line per item at the auto add quality", 
 	solo()
 end)
 
+test("master looter auto add waits until the item is looted into bags", function()
+	solo()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "master"
+	applyGroup()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	SK.Settings:Get().autoAdd = true
+	SK.Settings:Get().autoQuality = 2
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local grey = "|cff9d9d9d|Hitem:1|h[Grey Scrap]|h|r"
+	local epic = "|cffa335ee|Hitem:99|h[Epic Staff]|h|r"
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousType = GetLootSlotType
+	local previousGive = GiveMasterLoot
+	local previousMaster = IsMasterLooter
+	GetLootSlotType = nil
+	IsMasterLooter = function()
+		return true
+	end
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function(slot)
+		if slot == 1 then
+			return grey
+		end
+		return green
+	end
+	GiveMasterLoot = function()
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	assert(#session.waiting == 0, "opening the corpse added items")
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+	assert(#session.waiting == 0, "grey item was added")
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 2)
+	assert(#session.waiting == 1, tostring(#session.waiting))
+	assert(string.find(session.waiting[1].link, "item:12345", 1, true), session.waiting[1].link)
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. green .. ".")
+	assert(#session.waiting == 1, "the same loot was added twice")
+	SK.Events:Fire("LOOT_CLOSED")
+	GetNumLootItems = function()
+		return 1
+	end
+	GetLootSlotLink = function()
+		return epic
+	end
+	GiveMasterLoot = function(slot)
+		GetNumLootItems = function()
+			return 0
+		end
+		GetLootSlotLink = function(asked)
+			if asked == slot then
+				return nil
+			end
+			return epic
+		end
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	GiveMasterLoot(1, 2)
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+	SK.Events:Fire("CHAT_MSG_LOOT", "Thrall receives loot: " .. epic .. ".")
+	assert(#session.waiting == 1, "master loot assign was added")
+	SK.Events:Fire("LOOT_CLOSED")
+	GetNumLootItems = function()
+		return 1
+	end
+	GetLootSlotLink = function()
+		return epic
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. epic .. ".")
+	assert(#session.waiting == 2, tostring(#session.waiting))
+	assert(string.find(session.waiting[2].link, "item:99", 1, true), session.waiting[2].link)
+	SK.Settings:Get().autoAdd = false
+	SK.Events:Fire("LOOT_CLOSED")
+	SK.Events:Fire("LOOT_OPENED")
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+	assert(#session.waiting == 2, "auto add off still added")
+	session.waiting = {}
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetLootSlotType = previousType
+	GiveMasterLoot = previousGive
+	IsMasterLooter = previousMaster
+	SK.Settings:Get().autoAdd = true
+	applyGroup()
+	solo()
+end)
+
+test("one drop is one row and a second copy of that drop is another row", function()
+	solo()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "master"
+	applyGroup()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	SK.Settings:Get().autoAdd = true
+	SK.Settings:Get().autoQuality = 2
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousCount = GetItemCount
+	local previousMaster = IsMasterLooter
+	IsMasterLooter = function()
+		return true
+	end
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function()
+		return green
+	end
+	SK.Events:Fire("LOOT_CLOSED")
+	SK.Events:Fire("LOOT_OPENED")
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. green .. ".")
+	SK.Events:Fire("LOOT_OPENED")
+	assert(#session.waiting == 1, "one sword became " .. tostring(#session.waiting))
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 2)
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. green .. ".")
+	assert(#session.waiting == 2, "the second sword was " .. tostring(#session.waiting))
+	GetItemCount = function()
+		return 2
+	end
+	local err = SK.Session:Queue(green)
+	assert(err == "That item is already waiting.", tostring(err))
+	assert(#session.waiting == 2, "clicking the same swords added another")
+	GetItemCount = function()
+		return 3
+	end
+	err = SK.Session:Queue(green)
+	assert(not err, err or "")
+	assert(#session.waiting == 3, "a third copy in bags was refused")
+	session.waiting = {}
+	session.live = nil
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetItemCount = previousCount
+	IsMasterLooter = previousMaster
+	SK.Events:Fire("LOOT_CLOSED")
+	applyGroup()
+	solo()
+end)
+
+test("the master looter keeps an awarded item they already hold out of needs trade", function()
+	solo()
+	clearList()
+	add("Ageous", "Warrior")
+	add("Bob", "Mage")
+	openLive()
+	local session = SK.Saved:Session()
+	local live = SK.Session:Live()
+	live.name = "Sword"
+	live.link = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	live.itemID = 12345
+	SK.Session:Respond("Ageous", "MS", 90, "roll")
+	live.state = "closed"
+	local previousCount = GetItemCount
+	local previousNum = GetNumLootItems
+	GetItemCount = function(id)
+		if id == 12345 then
+			return 1
+		end
+		return 0
+	end
+	GetNumLootItems = function()
+		return 0
+	end
+	local before = #session.needsTrade
+	local err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(#session.needsTrade == before, "the master looter's own item went to Needs Trade")
+	openLive()
+	live = SK.Session:Live()
+	live.name = "Sword"
+	live.link = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	live.itemID = 12345
+	SK.Session:Respond("Bob", "MS", 80, "roll")
+	live.state = "closed"
+	err = SK.Session:Award()
+	assert(not err, err or "")
+	assert(#session.needsTrade == before + 1, "another winner skipped Needs Trade")
+	session.needsTrade = {}
+	GetItemCount = previousCount
+	GetNumLootItems = previousNum
+	session.live = nil
+end)
+
+test("clear waiting removes every queued item", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	local trades = #session.needsTrade
+	assert(not SK.Session:Queue("|cffa335ee|Hitem:19019|h[Thunderfury]|h|r"))
+	assert(not SK.Session:Queue("|cff1eff00|Hitem:12345|h[Green Sword]|h|r"))
+	assert(#session.waiting == 2)
+	assert(session.selected ~= nil)
+	assert(not SK.Session:ClearWaiting())
+	assert(#session.waiting == 0, tostring(#session.waiting))
+	assert(session.selected == nil)
+	assert(#session.needsTrade == trades)
+	assert(not SK.Session:ClearWaiting())
+end)
+
 test("award history records bid position and the winning roll", function()
 	assert(SK.History:Outcome({ action = "Bid", bidPosition = "4" }) == "Bid position 4")
 	assert(SK.History:Outcome({ action = "Bid", positionBefore = 2 }) == "Bid position 2")
@@ -2550,6 +3336,2099 @@ test("locking the raid pulls the raid name and class", function()
 	GetRaidRosterInfo = previousInfo
 	SK.Session:Unlock()
 	solo()
+end)
+
+test("the list pulls a surname from the unit, a hyphen, or the guild", function()
+	clearList()
+	add("John", "Warrior")
+	add("Eljer", "Shaman")
+	add("Bob", "Mage")
+	add("Ann", "Priest")
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "group"
+	applyGroup()
+	local previousNum = GetNumGroupMembers
+	local previousInfo = GetRaidRosterInfo
+	local previousUnit = UnitNameUnmodified
+	local previousRealm = GetRealmName
+	local previousGuildNum = GetNumGuildMembers
+	local previousGuild = GetGuildRosterInfo
+	GetNumGroupMembers = function()
+		return 4
+	end
+	GetRealmName = function()
+		return "Area 52"
+	end
+	GetRaidRosterInfo = function(index)
+		if index == 1 then
+			return "John", nil, nil, nil, "Warrior", "WARRIOR"
+		end
+		if index == 2 then
+			return "Eljer-Moon", nil, nil, nil, "Shaman", "SHAMAN"
+		end
+		if index == 3 then
+			return "Bob", nil, nil, nil, "Mage", "MAGE"
+		end
+		return "Ann", nil, nil, nil, "Priest", "PRIEST"
+	end
+	UnitNameUnmodified = function(unit)
+		if unit == "raid1" then
+			return "John", "Smith"
+		end
+		if unit == "raid2" then
+			return "Eljer"
+		end
+		if unit == "raid3" then
+			return "Bob"
+		end
+		return "Ann"
+	end
+	GetNumGuildMembers = function()
+		return 3
+	end
+	GetGuildRosterInfo = function(index)
+		if index == 1 then
+			return "Bob-Stone"
+		end
+		if index == 2 then
+			return "Ann-West"
+		end
+		return "Ann-East"
+	end
+	assert(SK.PersonName("John-Smith") == "John Smith")
+	assert(SK.PersonName("John", "Smith") == "John Smith")
+	assert(SK.PersonName("John-Area 52") == "John")
+	assert(SK.PersonName("John Smith-Area 52") == "John Smith")
+	SK.Session:DetectRaid()
+	assert(person("John Smith"), "unit surname missing")
+	assert(not person("John"), "first name was left behind")
+	assert(person("Eljer Moon"), "hyphen surname missing")
+	assert(person("Bob Stone"), "guild surname missing")
+	assert(person("Ann") and not person("Ann West") and not person("Ann East"), "two guild surnames were guessed")
+	GetNumGroupMembers = previousNum
+	GetRaidRosterInfo = previousInfo
+	UnitNameUnmodified = previousUnit
+	GetRealmName = previousRealm
+	GetNumGuildMembers = previousGuildNum
+	GetGuildRosterInfo = previousGuild
+	solo()
+end)
+
+test("a preselect is kept until that item's roll and can be changed", function()
+	local session = SK.Saved:Session()
+	session.live = nil
+	assert(SK.Preselect:Set(12345, "MS") == "MS")
+	assert(SK.Preselect:Set(12345, "MS") == "MS", "the same choice cleared")
+	assert(SK.Preselect:Get(12345) == "MS")
+	assert(SK.Preselect:Set(12345, "OS") == "OS")
+	assert(SK.Preselect:Get(12345) == "OS")
+	session.live = {
+		state = "open",
+		itemID = 99,
+		nonce = "other",
+		endsAt = time() + 15,
+	}
+	assert(SK.Preselect:ForLive(session.live) == nil, "a different item used the preselect")
+	assert(SK.Preselect:Get(12345) == "OS")
+	session.live = {
+		state = "open",
+		itemID = 12345,
+		link = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r",
+		nonce = "sword",
+		endsAt = time() + 15,
+	}
+	assert(SK.Preselect:ForLive(session.live) == "OS")
+	SK.Preselect:Set(12345, "Pass")
+	assert(SK.Preselect:ForLive(session.live) == "Pass")
+	session.live = {
+		state = "open",
+		itemID = 12345,
+		nonce = "next",
+		endsAt = time() + 15,
+	}
+	assert(SK.Preselect:ForLive(session.live) == nil, "a finished roll was reused")
+	SK.Preselect:Set("item:50", "Bid")
+	session.live = nil
+	session.live = {
+		state = "open",
+		itemID = nil,
+		link = "|cffa335ee|Hitem:50|h[Staff]|h|r",
+		nonce = "staff",
+		endsAt = time() + 15,
+	}
+	assert(SK.Preselect:ForLive(session.live) == "Bid")
+	session.live = nil
+end)
+
+test("pending loot lists waiting, the live item, and the open corpse", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.raidId = "raid-test"
+	session.waiting = {
+		{ itemID = 10, name = "Sword", link = "item:10", raidId = "raid-test" },
+	}
+	session.live = { itemID = 20, name = "Staff", link = "item:20", state = "open", endsAt = time() + 10, raidId = "raid-test" }
+	session.pendingRemote = { { itemID = 99, name = "Remote" } }
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function(index)
+		if index == 1 then
+			return "|cff9d9d9d|Hitem:30|h[Meat]|h|r"
+		end
+		return "|cff1eff00|Hitem:40|h[Green Helm]|h|r"
+	end
+	local items = SK.Session:PendingItems()
+	assert(#items == 3, tostring(#items))
+	assert(items[1].itemID == 10 and items[1].name == "Sword")
+	assert(items[2].itemID == 20 and items[2].name == "Staff")
+	assert(items[3].itemID == 40, tostring(items[3] and items[3].itemID))
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	session.waiting = {}
+	session.live = nil
+	session.pendingRemote = nil
+	session.raidId = nil
+end)
+
+test("a raider stores the officer pending list", function()
+	group.inGroup = true
+	group.inRaid = false
+	group.leader = false
+	group.lootMethod = "master"
+	group.lootParty = 2
+	group.lootRaid = nil
+	applyGroup()
+	assert(SK.Session:IsOfficer() == false)
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	GetNumLootItems = nil
+	GetLootSlotLink = nil
+	SK.Session:ApplyPendingMessage("P,10=Sword;20=Staff")
+	local items = SK.Session:PendingItems()
+	assert(#items == 2, tostring(#items))
+	assert(items[1].name == "Sword" and items[2].name == "Staff")
+	SK.Session:ApplyPendingMessage("P,")
+	assert(#SK.Session:PendingItems() == 0)
+	local link = "|cff0070dd|Hitem:770::::::::1:::::::::|h[Razor Axe]|h|r"
+	SK.Session:ApplyPendingMessage("P,770=" .. link)
+	local linked = SK.Session:PendingItems()
+	assert(#linked == 1, tostring(#linked))
+	assert(linked[1].link == link, tostring(linked[1].link))
+	assert(linked[1].name == "Razor Axe", tostring(linked[1].name))
+	assert(linked[1].itemID == 770)
+	solo()
+end)
+
+test("pending loot sends the item link to raiders", function()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = nil
+	applyGroup()
+	local session = SK.Saved:Session()
+	session.raidId = "raid-test"
+	session.live = nil
+	session.pendingRemote = nil
+	session.waiting = {}
+	for i = 1, 6 do
+		local id = 770 + i
+		session.waiting[i] = {
+			itemID = id,
+			name = "Razor Axe " .. i,
+			link = "|cff0070dd|Hitem:" .. id .. "::::::::1:::::::::|h[Razor Axe " .. i .. "]|h|r",
+			raidId = "raid-test",
+		}
+	end
+	local sent = {}
+	local previousChat = C_ChatInfo
+	C_ChatInfo = {
+		SendAddonMessage = function(_, text)
+			table.insert(sent, text)
+		end,
+	}
+	SK.Sync:BroadcastPending()
+	assert(#sent >= 2, tostring(#sent))
+	for i = 1, #sent do
+		assert(string.find(sent[i], "|Hitem:", 1, true), sent[i])
+		assert(not string.find(sent[i], "=item:", 1, true), sent[i])
+	end
+	group.leader = false
+	applyGroup()
+	assert(SK.Session:IsOfficer() == false)
+	session.waiting = {}
+	session.live = nil
+	GetNumLootItems = nil
+	GetLootSlotLink = nil
+	for i = 1, #sent do
+		SK.Session:ApplyPendingMessage(sent[i])
+	end
+	local items = SK.Session:PendingItems()
+	assert(#items == 6, tostring(#items))
+	assert(string.find(items[1].link, "|Hitem:771", 1, true), tostring(items[1].link))
+	assert(items[6].name == "Razor Axe 6", tostring(items[6].name))
+	C_ChatInfo = previousChat
+	solo()
+end)
+
+test("awarded loot names who won and how", function()
+	SK.History:Append({
+		id = "loot-award-ms",
+		type = "loot",
+		action = "MS",
+		name = "Ann",
+		detail = "Sword",
+		item = "item:1",
+		roll = 87,
+	})
+	SK.History:Append({
+		id = "loot-award-de",
+		type = "loot",
+		action = "Disenchant",
+		name = "Bob",
+		detail = "Dust",
+	})
+	SK.History:Append({
+		id = "loot-award-move",
+		type = "move",
+		action = "MS",
+		name = "Nope",
+	})
+	local rows = SK.History:LootAwards()
+	assert(rows[1].winner == "Bob" and rows[1].how == "Disenchant", rows[1].winner .. " " .. rows[1].how)
+	assert(rows[2].winner == "Ann" and string.find(rows[2].how, "MS", 1, true), rows[2].how)
+	assert(rows[2].item == "item:1")
+	assert(rows[2].itemID == 1, tostring(rows[2].itemID))
+	assert(rows[2].link == "item:1")
+end)
+
+test("a new raid hides the previous raid's loot", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.raidId = nil
+	session.raidSerial = nil
+	session.waiting = {}
+	session.live = nil
+	GetNumLootItems = nil
+	GetLootSlotLink = nil
+	local err = SK.Session:Queue("|cff9d9d9d|Hitem:10|h[Old Sword]|h|r")
+	assert(not err, err or "")
+	local raid = SK.Session:RaidId()
+	assert(type(raid) == "string" and raid ~= "", tostring(raid))
+	assert(#SK.Session:PendingItems() == 1, tostring(#SK.Session:PendingItems()))
+	SK.History:Append({
+		id = "raid-loot-old",
+		type = "loot",
+		action = "OS",
+		name = "OldWinner",
+		detail = "Old Sword",
+		raidId = raid,
+		roll = 40,
+	})
+	assert(#SK.History:LootAwards(raid) == 1)
+	err = SK.List:EndRaid()
+	assert(not err, err or "")
+	assert(SK.Session:RaidId() == nil)
+	assert(#SK.History:LootAwards(false) == 0)
+	assert(#SK.Session:PendingItems() == 0, "old pending stayed")
+	now = now + 1
+	err = SK.Session:Queue("|cff1eff00|Hitem:20|h[New Sword]|h|r")
+	assert(not err, err or "")
+	local nextRaid = SK.Session:RaidId()
+	assert(nextRaid ~= raid, nextRaid or "")
+	local pending = SK.Session:PendingItems()
+	assert(#pending == 1 and pending[1].itemID == 20, tostring(#pending))
+	assert(#SK.History:LootAwards(nextRaid) == 0)
+	local kept = false
+	local all = SK.History:LootAwards()
+	for i = 1, #all do
+		if all[i].winner == "OldWinner" then
+			kept = true
+		end
+	end
+	assert(kept, "history dropped the old award")
+	session.waiting = {}
+	session.live = nil
+	session.raidId = nil
+end)
+
+test("gargul roll chat stays quiet while skf is the engine", function()
+	solo()
+	local sent = {}
+	local posted = 0
+	Gargul = {
+		RollOff = {
+			postStartMessage = function()
+				posted = posted + 1
+			end,
+		},
+		sendChatMessage = function(_, message)
+			table.insert(sent, message)
+		end,
+	}
+	SK.Gargul.engine = "skf"
+	SK.Gargul:Install()
+	Gargul.RollOff:postStartMessage("item:1", 15, "")
+	Gargul:sendChatMessage("You have 15 seconds to roll on [Sword]", "RAID_WARNING")
+	Gargul:sendChatMessage("5 seconds to roll", "RAID")
+	Gargul:sendChatMessage("Stop your rolls!", "RAID_WARNING")
+	Gargul:sendChatMessage("Hello raid", "RAID")
+	assert(posted == 0, tostring(posted))
+	assert(#sent == 1 and sent[1] == "Hello raid", table.concat(sent, " | "))
+	SK.Gargul.engine = "gargul"
+	Gargul.RollOff:postStartMessage("item:1", 15, "")
+	Gargul:sendChatMessage("5 seconds to roll", "RAID")
+	assert(posted == 1, tostring(posted))
+	assert(sent[#sent] == "5 seconds to roll", sent[#sent])
+	Gargul = nil
+	SK.Gargul.engine = nil
+	SK.Gargul.announced = false
+end)
+
+test("a choice can change until the roll ends and a second same roll stays a duplicate", function()
+	clearList()
+	add("Ann", "Warrior")
+	openLive()
+	SK.Session:Respond("Ann", "MS", 10, "roll")
+	SK.Session:Respond("Ann", "OS", 90, "change")
+	local rows = SK.Session:Live().responses
+	assert(#rows == 1, tostring(#rows))
+	assert(rows[1].choice == "OS" and rows[1].roll == 90, rows[1].choice .. " " .. tostring(rows[1].roll))
+	SK.Session:Respond("Ann", "Pass", nil, "change")
+	assert(#rows == 1 and rows[1].choice == "Pass", rows[1].choice)
+	SK.Session:Respond("Ann", "Bid", nil, "popup", "2")
+	assert(rows[1].choice == "Bid", rows[1].choice)
+	SK.Session:Respond("Ann", "MS", 40, "roll")
+	assert(#rows == 1 and rows[1].choice == "Bid" and rows[1].roll == 40, "the bid roll was not attached")
+	SK.Session:Respond("Ann", "MS", 55, "change")
+	assert(#rows == 1 and rows[1].choice == "MS" and rows[1].roll == 55, rows[1].choice .. " " .. tostring(rows[1].roll))
+	now = now + 4
+	SK.Session:Respond("Ann", "MS", 12, "roll")
+	assert(#SK.Session:Live().responses == 2, "a second ms was not a duplicate")
+	assert(SK.Session:Live().responses[2].choice == "Duplicate")
+	SK.Session:Live().state = "closed"
+	SK.Session:Respond("Ann", "OS", 3, "change")
+	assert(SK.Session:Live().responses[1].choice == "MS", "a closed roll accepted a change")
+	SK.Saved:Session().live = nil
+end)
+
+test("a roll still starts when chat is blocked in combat", function()
+	local sent = {}
+	local previousSend = SendChatMessage
+	local previousLock = InCombatLockdown
+	local wasGroup = group.inGroup
+	local wasRaid = group.inRaid
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	InCombatLockdown = function()
+		return true
+	end
+	SendChatMessage = function()
+		error("blocked")
+	end
+	local session = SK.Saved:Session()
+	session.live = nil
+	local err = SK.Session:Queue("|cffa335ee|Hitem:19019|h[Thunderfury]|h|r")
+	assert(not err, err or "")
+	local item = SK.Session:Selected()
+	if item and not item.listId then
+		local lists = SK.Teams:Lists()
+		if lists[1] then
+			item.listId = lists[1].id
+			item.listName = lists[1].name
+		end
+	end
+	err = SK.Session:Start()
+	assert(not err, err or "")
+	assert(SK.Session:Live(), "the roll did not start")
+	assert(#sent == 0, "chat went out during combat")
+	InCombatLockdown = function()
+		return false
+	end
+	SendChatMessage = function(text)
+		table.insert(sent, text)
+	end
+	SK.Events:Fire("PLAYER_REGEN_ENABLED")
+	assert(#sent >= 1, "the announcement was dropped")
+	assert(string.find(sent[1], "Thunderfury", 1, true), sent[1])
+	session.live = nil
+	SendChatMessage = previousSend
+	InCombatLockdown = previousLock
+	group.inGroup = wasGroup
+	group.inRaid = wasRaid
+	applyGroup()
+end)
+
+test("a late roll stays on the list and does not win", function()
+	local started = now
+	SK.Saved:Session().locked = false
+	add("On Time", "Warrior")
+	add("Too Late", "Mage")
+	add("After Close", "Priest")
+	openLive()
+	SK.Session:Respond("On Time", "MS", 40, "roll")
+	now = now + 120
+	SK.Session:Respond("Too Late", "MS", 100, "roll")
+	local winner, decision = SK.Session:Chosen()
+	assert(winner and winner.name == "On Time", winner and winner.name or "no winner")
+	local lateRow
+	for i = 1, #decision.ordered do
+		if decision.ordered[i].name == "Too Late" then
+			lateRow = decision.ordered[i]
+		end
+	end
+	assert(lateRow and lateRow.late, "the late roll was dropped")
+	local live = SK.Session:Live()
+	live.state = "closed"
+	SK.Session:Respond("After Close", "MS", 99, "roll")
+	winner, decision = SK.Session:Chosen()
+	assert(winner and winner.name == "On Time", winner and winner.name or "no winner")
+	local closedLate = false
+	for i = 1, #decision.ordered do
+		if decision.ordered[i].name == "After Close" then
+			closedLate = decision.ordered[i].late and true or false
+		end
+	end
+	assert(closedLate, "a roll after the close was dropped")
+	live.state = nil
+	SK.Saved:Session().live = nil
+	now = started
+end)
+
+test("skf roll keeps the corpse slot and loot all gives the rest to you", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	local sword = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local staff = "|cffa335ee|Hitem:99|h[Epic Staff]|h|r"
+	local given = {}
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousType = GetLootSlotType
+	local previousGive = GiveMasterLoot
+	local previousMaster = IsMasterLooter
+	local previousCandidate = GetMasterLootCandidate
+	GetLootSlotType = nil
+	IsMasterLooter = function()
+		return true
+	end
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function(slot)
+		if slot == 1 then
+			return sword
+		end
+		return staff
+	end
+	GetMasterLootCandidate = function(_, index)
+		if index == 1 then
+			return "Ageous"
+		end
+		return nil
+	end
+	GiveMasterLoot = function(slot, candidate)
+		table.insert(given, tostring(slot) .. ":" .. tostring(candidate))
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	local opened = {}
+	SK.UI = SK.UI or {}
+	local previousOpen = SK.UI.Open
+	SK.UI.Open = function(_, name)
+		table.insert(opened, name)
+	end
+	local err = SK.Session:RollCorpseSlot(2)
+	assert(not err, err or "")
+	assert(session.live and session.live.state == "open", "the roll did not start")
+	assert(session.live.corpseSlot == 2, tostring(session.live.corpseSlot))
+	assert(#session.waiting == 0, "the started item stayed in waiting")
+	assert(opened[1] == "rolls", tostring(opened[1]))
+	assert(#given == 0, "skf roll looted the item")
+	err = SK.Session:RollCorpseSlot(2)
+	assert(not err, err or "")
+	assert(#session.waiting == 0, "the same corpse slot was queued twice")
+	assert(session.live.state == "open", "a second roll replaced the first")
+	err = SK.Session:LootAll()
+	assert(not err, err or "")
+	assert(#given == 1, tostring(#given))
+	assert(given[1] == "1:1", given[1] or "")
+	assert(#session.waiting == 1, "loot all did not add the item")
+	assert(string.find(session.waiting[1].link, "item:12345", 1, true), session.waiting[1].link or "")
+	local countLoot = GetNumLootItems
+	GetNumLootItems = function()
+		return 0
+	end
+	local pending = SK.Session:PendingItems()
+	local kept = false
+	for i = 1, #pending do
+		if pending[i].itemID == 12345 then
+			kept = true
+		end
+	end
+	assert(kept, "loot all dropped the item from the loot window")
+	GetNumLootItems = countLoot
+	given = {}
+	local handed = SK.Trade:GiveMasterLoot(session.live, "Ageous")
+	assert(handed, "the corpse slot was not given")
+	assert(given[1] == "2:1", given[1] or "")
+	SK.Events:Fire("LOOT_CLOSED")
+	session.waiting = {}
+	session.live = nil
+	SK.UI.Open = previousOpen
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetLootSlotType = previousType
+	GiveMasterLoot = previousGive
+	IsMasterLooter = previousMaster
+	GetMasterLootCandidate = previousCandidate
+	solo()
+end)
+
+test("loot all keeps threshold items on waiting after the corpse is empty", function()
+	solo()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "master"
+	applyGroup()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	session.raidId = nil
+	SK.Settings:Get().autoAdd = false
+	local previousThreshold = GetLootThreshold
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousType = GetLootSlotType
+	local previousGive = GiveMasterLoot
+	local previousMaster = IsMasterLooter
+	local previousCandidate = GetMasterLootCandidate
+	GetLootThreshold = function()
+		return 2
+	end
+	IsMasterLooter = function()
+		return true
+	end
+	GetLootSlotType = nil
+	local open = true
+	local grey = "|cff9d9d9d|Hitem:1|h[Grey Scrap]|h|r"
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local epic = "|cffa335ee|Hitem:99|h[Epic Staff]|h|r"
+	GetNumLootItems = function()
+		if open then
+			return 3
+		end
+		return 0
+	end
+	GetLootSlotLink = function(slot)
+		if not open then
+			return nil
+		end
+		if slot == 1 then
+			return grey
+		end
+		if slot == 2 then
+			return green
+		end
+		return epic
+	end
+	GetMasterLootCandidate = function(_, index)
+		if index == 1 then
+			return "Ageous"
+		end
+		return nil
+	end
+	GiveMasterLoot = function()
+	end
+	SK.Events:Fire("LOOT_OPENED")
+	local shown = SK.Session:PendingItems()
+	local ids = {}
+	for i = 1, #shown do
+		ids[shown[i].itemID] = true
+	end
+	assert(ids[12345] and ids[99] and not ids[1], "the open corpse ignored the loot threshold")
+	local err = SK.Session:LootAll()
+	assert(not err, err or "")
+	assert(#session.waiting == 2, tostring(#session.waiting))
+	open = false
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 2)
+	SK.Events:Fire("LOOT_SLOT_CLEARED", 3)
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. green .. ".")
+	SK.Events:Fire("CHAT_MSG_LOOT", "You receive loot: " .. epic .. ".")
+	shown = SK.Session:PendingItems()
+	ids = {}
+	for i = 1, #shown do
+		ids[shown[i].itemID] = true
+	end
+	assert(#shown == 2 and ids[12345] and ids[99] and not ids[1], "loot all dropped the pending items")
+	assert(#session.waiting == 2, "the bag loot line added them again")
+	SK.Events:Fire("LOOT_CLOSED")
+	session.waiting = {}
+	session.live = nil
+	session.raidId = nil
+	SK.Settings:Get().autoAdd = true
+	GetLootThreshold = previousThreshold
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetLootSlotType = previousType
+	GiveMasterLoot = previousGive
+	IsMasterLooter = previousMaster
+	GetMasterLootCandidate = previousCandidate
+	applyGroup()
+	solo()
+end)
+
+test("an item slot picks that list and a manual pick stays", function()
+	resetWorld()
+	local mainId = SK.Teams:ListId()
+	assert(not SK.Teams:AddList("Weapons"))
+	assert(not SK.Teams:DraftAddSlot("Weapon"))
+	assert(not SK.Teams:Save())
+	local previous = SK.Item.Slot
+	SK.Item.Slot = function()
+		return "Weapon"
+	end
+	local item = { itemID = 19019, name = "Thunderfury" }
+	SK.Teams:Assign(item)
+	assert(item.listName == "Weapons", item.listName or "no list")
+	item.listPick = true
+	item.listId = mainId
+	local mainName = nil
+	local lists = SK.Teams:Lists()
+	for i = 1, #lists do
+		if lists[i].id == mainId then
+			mainName = lists[i].name
+		end
+	end
+	item.listName = mainName
+	SK.Teams:Assign(item)
+	assert(item.listId == mainId, "the manual list was replaced")
+	assert(item.listName == mainName, item.listName or "no list")
+	SK.Item.Slot = function()
+		return "Head"
+	end
+	local helm = { itemID = 1, name = "Crown" }
+	SK.Teams:Assign(helm)
+	assert(helm.listId == mainId, helm.listName or "no list")
+	SK.Item.Slot = previous
+end)
+
+test("position changes follow every list or the selected list", function()
+	resetWorld()
+	assert(not SK.List:AddCore("Ann", "Warrior", "Present"))
+	assert(not SK.List:AddCore("Bob", "Mage", "Present"))
+	assert(not SK.List:AddCore("Cal", "Priest", "Present"))
+	local mainId = SK.Teams:ListId()
+	assert(not SK.Teams:AddList("Weapons", mainId))
+	local weaponsId
+	local team = SK.Teams:Team()
+	for id, list in pairs(team.lists) do
+		if list.name == "Weapons" then
+			weaponsId = id
+		end
+	end
+	assert(weaponsId, "the weapons list was not created")
+	local shown = SK.Saved:List()
+	for i = 1, #shown do
+		if shown[i].name == "Ann" then
+			shown[i].position = 3
+		elseif shown[i].name == "Bob" then
+			shown[i].position = 2
+		elseif shown[i].name == "Cal" then
+			shown[i].position = 1
+		end
+	end
+	SK.Teams:Flush()
+	assert(not SK.Teams:SelectList(mainId))
+	local function pos(listId, name)
+		local stored = SK.Teams:Team().lists[listId]
+		return stored.pos[string.lower(name)]
+	end
+	assert(pos(mainId, "Ann") == 1, "main Ann")
+	assert(pos(weaponsId, "Ann") == 3, "weapons Ann")
+	local err = SK.Teams:Nudge("Ann", 1, nil)
+	assert(not err, err or "")
+	assert(pos(mainId, "Ann") == 2, "Ann did not move on the main list")
+	assert(pos(mainId, "Bob") == 1, "Bob did not swap on the main list")
+	assert(pos(weaponsId, "Ann") == 3, "Ann moved past the bottom of weapons")
+	err = SK.Teams:Nudge("Cal", 1, weaponsId)
+	assert(not err, err or "")
+	assert(pos(weaponsId, "Cal") == 2, "Cal did not move on weapons")
+	assert(pos(weaponsId, "Bob") == 1, "Bob did not swap on weapons")
+	assert(pos(mainId, "Cal") == 3, "the main list moved with a single-list nudge")
+	local mainAnn = pos(mainId, "Ann")
+	err = SK.Teams:Nudge("Ann", 1, weaponsId)
+	assert(not err, err or "")
+	assert(pos(weaponsId, "Ann") == 3, "Ann left the bottom of weapons")
+	assert(pos(mainId, "Ann") == mainAnn, "a single-list nudge changed the other list")
+	err = SK.Teams:SendBottom("Bob", nil)
+	assert(not err, err or "")
+	assert(pos(mainId, "Bob") == 3, "Bob did not go to the bottom of the main list")
+	assert(pos(mainId, "Ann") == 1, "main positions did not close up")
+	assert(pos(weaponsId, "Bob") == 3, "Bob did not go to the bottom of weapons")
+	assert(pos(weaponsId, "Cal") == 1, "weapons positions did not close up")
+	SK.Session:LockRaid()
+	err = SK.Teams:Nudge("Ann", 1, nil)
+	assert(err and string.find(err, "locked", 1, true), tostring(err))
+	SK.Session:UnlockRaid()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = nil
+	applyGroup()
+	err = SK.Teams:Nudge("Ann", -1, nil)
+	assert(err == "Officer only", tostring(err))
+	err = SK.Teams:SendBottom("Ann", weaponsId)
+	assert(err == "Officer only", tostring(err))
+	solo()
+end)
+
+test("an older addon version warns on load and a newer one warns you", function()
+	assert(SK.Sync.CompareVersion("0.4.10", "0.4.9") == 1, "numeric version order")
+	assert(SK.Sync.CompareVersion("0.4", "0.4.0") == 0, "missing parts count as zero")
+	assert(SK.Sync.CompareVersion("nope", "0.4.1") == nil)
+	local lines = {}
+	local previous = print
+	print = function(text)
+		table.insert(lines, tostring(text))
+	end
+	SK.Sync:ResetVersionCheck()
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U,0.4.0", "RAID", "Ann")
+	assert(#lines == 1, tostring(#lines))
+	assert(string.find(lines[1], "Ann is running Suicide Kings Forever 0.4.0", 1, true), lines[1])
+	assert(string.find(lines[1], "This copy is " .. SK.VERSION, 1, true), lines[1])
+	lines = {}
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U,0.4.0", "RAID", "Ann")
+	assert(#lines == 0, "the same old version warned twice")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U," .. SK.VERSION, "RAID", "Bob")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U," .. SK.VERSION, "RAID", "Ageous")
+	assert(#lines == 0, "the same version or our own message warned")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U,0.10.0", "RAID", "Taught Rootbloom-Realm")
+	assert(#lines == 1, tostring(#lines))
+	assert(string.find(lines[1], "your Suicide Kings Forever is " .. SK.VERSION, 1, true), lines[1])
+	assert(string.find(lines[1], "Taught Rootbloom is running 0.10.0", 1, true), lines[1])
+	lines = {}
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "U," .. SK.VERSION, "RAID", "Cal")
+	assert(#lines == 0, "an older newer version warned again")
+	print = previous
+	local sent = {}
+	local previousChat = C_ChatInfo
+	C_ChatInfo = {
+		SendAddonMessage = function(prefix, text)
+			table.insert(sent, prefix .. " " .. text)
+		end,
+	}
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	SK.Sync.pending = false
+	SK.Sync:Request()
+	local found = false
+	for i = 1, #sent do
+		if sent[i] == SK.PREFIX .. " U," .. SK.VERSION then
+			found = true
+		end
+	end
+	assert(found, "load did not announce " .. tostring(sent[1]))
+	C_ChatInfo = previousChat
+	solo()
+end)
+
+test("a named bid shows in the roll even when the speaker is only a first name", function()
+	clearList()
+	add("Taught Rootbloom", "Druid")
+	add("Taught Ironfist", "Warrior")
+	add("Ageous Stabstrong", "Warrior")
+	openLive()
+	SK.Events:Fire("CHAT_MSG_RAID", "Taught Rootbloom Bids position 2", "Taught")
+	local live = SK.Session:Live()
+	assert(#live.responses == 1, tostring(#live.responses))
+	assert(live.responses[1].name == "Taught Rootbloom", tostring(live.responses[1].name))
+	assert(live.responses[1].choice == "Bid")
+	local _, decision = SK.Session:Chosen()
+	local shown = false
+	for i = 1, #decision.ordered do
+		if decision.ordered[i].name == "Taught Rootbloom" and decision.ordered[i].choice == "Bid" then
+			shown = true
+		end
+	end
+	assert(shown, "the bid was left off the roll")
+	live.state = "closed"
+	local previous = SK.Roster.Members
+	SK.Roster.Members = function()
+		return {
+			{ name = "Taught Rootbloom", class = "Druid" },
+			{ name = "Taught Ironfist", class = "Warrior" },
+			{ name = "Ageous Stabstrong", class = "Warrior" },
+		}
+	end
+	local missing = SK.Session:AbsentRolls()
+	SK.Roster.Members = previous
+	local absent = {}
+	for i = 1, #missing do
+		absent[missing[i].name] = missing[i].noRoll
+	end
+	assert(absent["Taught Ironfist"], "a raider who did not roll was skipped")
+	assert(absent["Ageous Stabstrong"], "the other raider who did not roll was skipped")
+	assert(not absent["Taught Rootbloom"], "the bidder was listed as no roll")
+	live.state = nil
+	SK.Saved:Session().live = nil
+end)
+
+test("the first raid announcement is a raid warning and later lines stay in raid", function()
+	clearList()
+	add("Ann", "Warrior")
+	local sent = {}
+	local previousSend = SendChatMessage
+	local wasGroup = group.inGroup
+	local wasRaid = group.inRaid
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	SendChatMessage = function(text, channel)
+		table.insert(sent, (channel or "") .. ":" .. text)
+	end
+	local session = SK.Saved:Session()
+	session.live = nil
+	local err = SK.Session:Queue("|cffa335ee|Hitem:19019|h[Thunderfury]|h|r")
+	assert(not err, err or "")
+	local item = SK.Session:Selected()
+	if item and not item.listId then
+		local lists = SK.Teams:Lists()
+		if lists[1] then
+			item.listId = lists[1].id
+			item.listName = lists[1].name
+			item.listPick = true
+		end
+	end
+	err = SK.Session:Start()
+	assert(not err, err or "")
+	assert(string.sub(sent[1] or "", 1, 12) == "RAID_WARNING", tostring(sent[1]))
+	local live = SK.Session:Live()
+	live.endsAt = time() + 3
+	live.said = {}
+	SK.Session:Tick()
+	assert(string.sub(sent[#sent] or "", 1, 5) == "RAID:", tostring(sent[#sent]))
+	SendChatMessage = previousSend
+	group.inGroup = wasGroup
+	group.inRaid = wasRaid
+	applyGroup()
+	session.live = nil
+end)
+
+test("auto roster builds the main list from the group", function()
+	clearList()
+	assert(SK.Teams:Lists()[1].name == "Main List", SK.Teams:Lists()[1].name)
+	local previous = SK.Roster.Members
+	local wasGroup = group.inGroup
+	group.inGroup = true
+	group.inRaid = false
+	applyGroup()
+	SK.Roster.Members = function()
+		return {
+			bob = { name = "Bob", class = "Mage" },
+			ann = { name = "Ann", class = "Warrior" },
+		}
+	end
+	local err = SK.List:TakeGroup()
+	assert(not err, err or "")
+	local core = SK.List:Core()
+	assert(#core == 2, tostring(#core))
+	assert(core[1].name == "Ann" and core[2].name == "Bob", core[1].name .. " " .. core[2].name)
+	assert(core[1].position == nil, "auto roster assigned a position")
+	SK.Roster.Members = previous
+	group.inGroup = wasGroup
+	applyGroup()
+	clearList()
+end)
+
+test("auto roster text is the raid names and classes, one per line", function()
+	local previousNum = GetNumGroupMembers
+	local previousInfo = GetRaidRosterInfo
+	local wasGroup = group.inGroup
+	local wasRaid = group.inRaid
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	GetNumGroupMembers = function()
+		return 2
+	end
+	GetRaidRosterInfo = function(index)
+		if index == 1 then
+			return "Zed", nil, nil, nil, "Mage", "MAGE"
+		end
+		return "Ann", nil, nil, nil, "Warrior", "WARRIOR"
+	end
+	assert(SK.Roster:PasteText() == "Ann Warrior\nZed Mage", SK.Roster:PasteText())
+	solo()
+	assert(SK.Roster:PasteText() == "", SK.Roster:PasteText())
+	local rows, errors = SK.Rules.Placement.ParseCSV("Ageous Stabstrong Rogue\nTaught Rootbloom Druid")
+	assert(#errors == 0, table.concat(errors, " "))
+	assert(#rows == 2, tostring(#rows))
+	assert(rows[1].name == "Ageous Stabstrong" and rows[1].class == "Rogue", rows[1].name .. " " .. rows[1].class)
+	assert(rows[2].name == "Taught Rootbloom" and rows[2].class == "Druid", rows[2].name .. " " .. rows[2].class)
+	clearList()
+	local normalized, err = SK.Rules.Placement.Normalize(rows)
+	assert(normalized, err or "normalize failed")
+	err = SK.List:ReplaceCore(normalized)
+	assert(not err, err or "")
+	local core = SK.List:Core()
+	assert(#core == 2, tostring(#core))
+	assert(core[1].name == "Ageous Stabstrong" and core[1].class == "Rogue", core[1].name)
+	assert(core[2].name == "Taught Rootbloom" and core[2].class == "Druid", core[2].name)
+	local people = SK.Teams:People()
+	local sawAgeous = false
+	local sawTaught = false
+	for i = 1, #people do
+		if people[i].name == "Ageous Stabstrong" and not people[i].pug then
+			sawAgeous = true
+		end
+		if people[i].name == "Taught Rootbloom" and not people[i].pug then
+			sawTaught = true
+		end
+	end
+	assert(sawAgeous and sawTaught, "the pasted names were not imported")
+	GetNumGroupMembers = previousNum
+	GetRaidRosterInfo = previousInfo
+	group.inGroup = wasGroup
+	group.inRaid = wasRaid
+	applyGroup()
+end)
+
+test("continue replaces the team with the roster box and drops the previous people", function()
+	clearList()
+	add("Ann", "Warrior", "Present")
+	local ann = SK.List:Find("Ann")
+	ann.hold = false
+	ann.rolls = "Bid, MS, OS"
+	SK.Teams:Flush()
+	local err = SK.List:AddPug("Ageous Stabstrong", "Rogue")
+	assert(not err, err or "")
+	err = SK.List:AddPug("Taught Rootbloom", "Druid")
+	assert(not err, err or "")
+	local rows = {
+		{ name = "Ageous Stabstrong", class = "Rogue", position = nil, pug = false },
+		{ name = "Taught Rootbloom", class = "Druid", position = nil, pug = false },
+	}
+	err = SK.List:ReplaceRoster(rows)
+	assert(not err, err or "")
+	local list = SK.Saved:List()
+	assert(#list == 2, tostring(#list))
+	assert(SK.List:Find("Ann") == nil)
+	local ageous = SK.List:Find("Ageous Stabstrong")
+	local taught = SK.List:Find("Taught Rootbloom")
+	assert(ageous and ageous.pug ~= true, "Ageous stayed a pug")
+	assert(taught and taught.pug ~= true, "Taught stayed a pug")
+	local copies = 0
+	for i = 1, #list do
+		if list[i].name == "Ageous Stabstrong" or list[i].name == "Taught Rootbloom" then
+			copies = copies + 1
+		end
+	end
+	assert(copies == 2, tostring(copies))
+end)
+
+test("a cancelled popup roll does not record the late dice line", function()
+	clearList()
+	add("Ageous", "Warrior")
+	openLive()
+	SK.Chat:RollFor("MS")
+	SK.Chat:CancelPendingRoll()
+	SK.Session:Respond("Ageous", "Pass", nil, "popup")
+	SK.Events:Fire("CHAT_MSG_SYSTEM", "You rolls 47 (1-100).")
+	local live = SK.Session:Live()
+	assert(#live.responses == 1, tostring(#live.responses))
+	assert(live.responses[1].choice == "Pass", live.responses[1].choice)
+	assert(live.responses[1].roll == nil)
+end)
+
+test("a raider keeps only teams and lists they are on", function()
+	clearList()
+	local err = SK.Teams:AddTeam("Other Team")
+	assert(not err, err or "")
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = nil
+	applyGroup()
+	assert(SK.Session:IsOfficer() == false)
+	local keptLocal = SK.Teams:TeamId()
+	local function row(name, class, position)
+		return "#P," .. SK.Sync.EncodeRow({
+			name = name,
+			class = class,
+			position = position,
+			status = "Present",
+			pug = false,
+			rolls = "Bid, MS, OS",
+			hold = false,
+		})
+	end
+	SK.Teams:ApplyPieces({
+		"#T,alpha,Alpha,0",
+		"#L,main,Main List,1",
+		row("Ageous", "Warrior", 1),
+		row("Ann", "Mage", 2),
+		"#L,weapons,Weapons,0",
+		row("Thrall", "Shaman", 1),
+		"#T,beta,Beta,0",
+		"#L,beta-main,Main List,1",
+		row("Jaina", "Mage", 1),
+	}, false, true)
+	local saw = {}
+	local catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		saw[catalog[i].id] = true
+	end
+	assert(saw.alpha, "the team the raider is on was dropped")
+	assert(not saw.beta, "a team in the snapshot that the raider is not on stayed")
+	assert(saw[keptLocal], "a team the snapshot did not mention was deleted")
+	SK.Teams:SelectTeam("alpha")
+	local lists = SK.Teams:Lists()
+	assert(#lists == 1, tostring(#lists) .. " " .. (lists[1] and lists[1].name or ""))
+	assert(lists[1].id == "main", lists[1].name)
+	assert(SK.Teams:Team().people.thrall == nil, "weapons raider stayed on the team")
+	assert(SK.Teams:Team().people.ageous ~= nil)
+	assert(SK.Teams:Team().people.ann ~= nil)
+	solo()
+end)
+
+
+test("an addon response is recorded for the sender only", function()
+	clearList()
+	add("Thrall", "Shaman")
+	add("Bob", "Mage")
+	openLive()
+	SK.Session:Respond("Thrall", "MS", 10, "roll")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "R,Bid,100,Thrall,1", "RAID", "Bob")
+	local live = SK.Session:Live()
+	local thrall
+	local bob
+	for i = 1, #live.responses do
+		if live.responses[i].name == "Thrall" then
+			thrall = live.responses[i]
+		elseif live.responses[i].name == "Bob" then
+			bob = live.responses[i]
+		end
+	end
+	assert(thrall and thrall.choice == "MS" and thrall.roll == 10, "Thrall's roll was replaced")
+	assert(bob and bob.choice == "Bid" and bob.roll == 100, "the sender's bid was not recorded")
+	live.responses = {}
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "R,OS,55,,0", "RAID", "Bob-Realm")
+	assert(#live.responses == 1, tostring(#live.responses))
+	assert(live.responses[1].name == "Bob", tostring(live.responses[1].name))
+	assert(live.responses[1].choice == "OS" and live.responses[1].roll == 55)
+end)
+
+test("chat cannot give someone else or an unseeded raider a bid position", function()
+	clearList()
+	add("Ann", "Warrior")
+	add("Thrall", "Shaman")
+	SK.List:Find("Ann").position = nil
+	SK.List:Find("Thrall").position = 2
+	SK.Teams:Flush()
+	openLive()
+	local function responses()
+		return SK.Session:Live().responses
+	end
+	local channels = { "CHAT_MSG_RAID", "CHAT_MSG_PARTY", "CHAT_MSG_WHISPER" }
+	for i = 1, #channels do
+		SK.Session:Live().responses = {}
+		SK.Events:Fire(channels[i], "Thrall Bids position 1", "Ann")
+		assert(#responses() == 1, channels[i] .. " " .. tostring(#responses()))
+		assert(responses()[1].name == "Ann", channels[i] .. " " .. tostring(responses()[1].name))
+		assert(responses()[1].position == nil, channels[i] .. " position " .. tostring(responses()[1].position))
+		assert(responses()[1].unseeded == true)
+	end
+	SK.Session:Live().responses = {}
+	SK.Events:Fire("CHAT_MSG_RAID", "Ghost Bids position 1", "Ghost")
+	assert(#responses() == 0, "an unknown name took a position")
+	SK.Events:Fire("CHAT_MSG_WHISPER", "Ghost Bids position 1", "Ghost")
+	assert(#responses() == 0, "a whisper gave an unknown name a position")
+	SK.Events:Fire("CHAT_MSG_RAID", "Ann Bids position 9", "Ann")
+	assert(#responses() == 1, tostring(#responses()))
+	assert(responses()[1].name == "Ann")
+	assert(responses()[1].choice == "Bid")
+	assert(responses()[1].position == nil, tostring(responses()[1].position))
+	SK.Session:Live().responses = {}
+	SK.Events:Fire("CHAT_MSG_PARTY", "Thrall Bids position 1", "Thrall")
+	assert(responses()[1].name == "Thrall", tostring(responses()[1].name))
+	assert(responses()[1].position == 2, tostring(responses()[1].position))
+end)
+
+test("a raider snapshot does not delete teams the payload omits", function()
+	clearList()
+	add("Ageous", "Warrior")
+	local home = SK.Teams:TeamId()
+	local err = SK.Teams:AddTeam("Spare")
+	assert(not err, err or "")
+	local spare = SK.Teams:TeamId()
+	assert(spare ~= home)
+	local function row(name, class)
+		return "#P," .. SK.Sync.EncodeRow({
+			name = name,
+			class = class,
+			position = 1,
+			status = "Present",
+			pug = false,
+			rolls = "Bid, MS, OS",
+			hold = false,
+		})
+	end
+	SK.Teams:ApplyPieces({
+		"#T," .. home .. ",Home,0",
+		"#L,mainlist,Main List,1",
+		row("Ageous", "Warrior"),
+		"#T,outsider,Outsider,0",
+		"#L,out,Main List,1",
+		row("Jaina", "Mage"),
+	}, false, true)
+	local saw = {}
+	local catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		saw[catalog[i].id] = true
+	end
+	assert(saw[home], "the raider's team was dropped")
+	assert(saw[spare], "a team the payload did not mention was deleted")
+	assert(not saw.outsider, "a team the raider is not on was added")
+	SK.Teams:SelectTeam(spare)
+	SK.Teams:ApplyPieces({
+		"#T," .. spare .. ",Spare,0",
+		"#L,sparelist,Main List,1",
+		row("Jaina", "Mage"),
+	}, false, true)
+	saw = {}
+	catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		saw[catalog[i].id] = true
+	end
+	assert(not saw[spare], "a mentioned team the raider is not on stayed")
+	assert(saw[home], "an unmentioned team was deleted with the other")
+	assert(SK.Teams:TeamId() ~= spare, "the view stayed on a removed team")
+end)
+
+test("list and history messages apply only from the master looter", function()
+	clearList()
+	add("Ageous", "Warrior")
+	add("Ann", "Mage")
+	local home = SK.Teams:TeamId()
+	local err = SK.Teams:AddTeam("Spare")
+	assert(not err, err or "")
+	local spare = SK.Teams:TeamId()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = "master"
+	group.lootParty = nil
+	group.lootRaid = 2
+	applyGroup()
+	local previousInfo = GetRaidRosterInfo
+	GetRaidRosterInfo = function(index)
+		if index == 2 then
+			return "Thrall"
+		end
+		return "Ann"
+	end
+	assert(SK.Session:IsOfficer() == false)
+	assert(SK.Session:SenderIsOfficer("Thrall") == true)
+	assert(SK.Session:SenderIsOfficer("Bob") == false)
+	local before = SK.Settings:Get().timer
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "G,below,44,5", "RAID", "Bob")
+	assert(SK.Settings:Get().timer == before, "a raider changed the timer")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "G,below,44,5", "RAID", "Thrall")
+	assert(SK.Settings:Get().timer == 44, tostring(SK.Settings:Get().timer))
+	SK.Saved:Session().live = nil
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "V,open,99,,,Sword", "RAID", "Bob")
+	assert(SK.Session:Live() == nil, "a raider opened a roll")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "V,open,99,,,Sword", "RAID", "Thrall")
+	assert(SK.Session:Live() and SK.Session:Live().state == "open", "the master looter roll was ignored")
+	SK.Saved:Session().blocked = {}
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "J,1,Ann", "RAID", "Bob")
+	assert(not (SK.Saved:Session().blocked and SK.Saved:Session().blocked.ann), "a raider blocked a join")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "J,1,Ann", "RAID", "Thrall")
+	assert(SK.Saved:Session().blocked and SK.Saved:Session().blocked.ann, "the master looter block was ignored")
+	local count = #SK.History:Events()
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "H|forged-roll|loot|MS|Ann|x|1|||0", "RAID", "Bob")
+	assert(#SK.History:Events() == count, "a raider wrote history")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "H|ml-roll|loot|MS|Ann|x|1|||0", "RAID", "Thrall")
+	assert(#SK.History:Events() == count + 1, "the master looter history was ignored")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "D,ml-roll", "RAID", "Bob")
+	local marked = false
+	for i = 1, #SK.History:Events() do
+		local event = SK.History:Events()[i]
+		if event.id == "ml-roll" and event.delivered then
+			marked = true
+		end
+	end
+	assert(not marked, "a raider marked loot delivered")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "D,ml-roll", "RAID", "Thrall")
+	marked = false
+	for i = 1, #SK.History:Events() do
+		local event = SK.History:Events()[i]
+		if event.id == "ml-roll" and event.delivered then
+			marked = true
+		end
+	end
+	assert(marked, "the master looter delivery was ignored")
+	local row = "#P," .. SK.Sync.EncodeRow({
+		name = "Ageous",
+		class = "Warrior",
+		position = 1,
+		status = "Present",
+		pug = false,
+		rolls = "Bid, MS, OS",
+		hold = false,
+	})
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "B,9,1,1,0,#T,evilteam,Evil,0;#L,evillist,Main,1;" .. row, "RAID", "Bob")
+	local saw = {}
+	local catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		saw[catalog[i].id] = true
+	end
+	assert(not saw.evilteam, "a raider replaced the teams")
+	assert(saw[spare] and saw[home], "a raider deleted a local team")
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "B,8,1,1,0,#T," .. home .. ",Home,0;#L,mainlist,Main,1;" .. row, "RAID", "Thrall")
+	saw = {}
+	catalog = SK.Teams:Catalog()
+	for i = 1, #catalog do
+		saw[catalog[i].id] = true
+	end
+	assert(saw[home], "the master looter team was not applied")
+	assert(saw[spare], "a team missing from the master looter payload was deleted")
+	GetRaidRosterInfo = previousInfo
+	SK.Saved:Session().live = nil
+	SK.Settings:Get().timer = before
+	solo()
+end)
+
+test("a holder stops last place and the people under that holder stay contiguous", function()
+	local placed = {
+		{ name = "Cal", position = 1 },
+		{ name = "Ann", position = 2 },
+		{ name = "Bob", position = 3, hold = true },
+		{ name = "Dee", position = 4 },
+	}
+	local moved = SK.Rules.Placement.BidDrop(placed, "Cal", { "Cal" }, "last")
+	local byName = {}
+	for i = 1, #moved do
+		byName[moved[i].name] = moved[i].position
+	end
+	assert(byName.Ann == 1, tostring(byName.Ann))
+	assert(byName.Cal == 2, tostring(byName.Cal))
+	assert(byName.Bob == 3, tostring(byName.Bob))
+	assert(byName.Dee == 4, tostring(byName.Dee))
+	clearList()
+	add("Ann", "Warrior")
+	add("Bob", "Mage")
+	add("Cal", "Priest")
+	SK.List:Find("Ann").position = 1
+	SK.List:Find("Bob").position = 3
+	SK.List:Find("Cal").position = 4
+	SK.List:Find("Bob").hold = true
+	SK.List:SortInPlace()
+	assert(SK.List:Find("Ann").position == 1, tostring(SK.List:Find("Ann").position))
+	assert(SK.List:Find("Bob").position == 2, tostring(SK.List:Find("Bob").position))
+	assert(SK.List:Find("Cal").position == 3, tostring(SK.List:Find("Cal").position))
+	local rows = SK.Rules.Placement.ParseCSV("1\tAnn\tWarrior\n2\tBob\tMage\n3\tCal\tPriest\n")
+	local normalized = SK.Rules.Placement.Normalize(rows)
+	assert(normalized, "closed list was rejected")
+end)
+
+test("a chat bid rolls when a pug is in the raid", function()
+	clearList()
+	add("Ann", "Warrior")
+	add("Ageous", "Warrior")
+	local err = SK.List:AddPug("Fill", "Mage")
+	assert(not err, err or "")
+	SK.List:Find("Ann").position = 1
+	SK.List:Find("Ageous").position = 2
+	SK.Teams:Flush()
+	local restore = raidRoster({
+		{ name = "Ann" },
+		{ name = "Ageous" },
+		{ name = "Fill" },
+	})
+	assert(SK.Session:PugInRaid() == true)
+	openLive()
+	local rolled
+	local previousRoll = RandomRoll
+	RandomRoll = function(low, high)
+		rolled = { low = low, high = high }
+	end
+	local previousName = UnitName
+	UnitName = function(unit)
+		if unit == "npc" then
+			return "Ann"
+		end
+		return "Ann"
+	end
+	group.leader = false
+	applyGroup()
+	assert(SK.Session:IsOfficer() ~= true)
+	SK.Events:Fire("CHAT_MSG_RAID", "bid", "Ann")
+	assert(rolled and rolled.low == 1 and rolled.high == 100, "speaker did not roll")
+	assert(#SK.Session:Live().responses == 0, "roll-less bid was recorded")
+	UnitName = function()
+		return "Ageous"
+	end
+	group.leader = true
+	applyGroup()
+	SK.Chat:CancelPendingRoll()
+	rolled = nil
+	SK.Events:Fire("CHAT_MSG_RAID", "bid", "Ageous")
+	assert(rolled and rolled.high == 100, "officer bid did not roll")
+	assert(#SK.Session:Live().responses == 0, "officer recorded a bid before the roll")
+	SK.Events:Fire("CHAT_MSG_SYSTEM", "Ageous rolls 88 (1-100).")
+	local live = SK.Session:Live()
+	assert(#live.responses == 1, tostring(#live.responses))
+	assert(live.responses[1].choice == "Bid", tostring(live.responses[1].choice))
+	assert(live.responses[1].roll == 88, tostring(live.responses[1].roll))
+	assert(live.responses[1].position == 2, tostring(live.responses[1].position))
+	SK.Session:Respond("Fill", "MS", 40, "roll")
+	local decision = SK.Session:Decision()
+	assert(decision and decision.winner and decision.winner.name == "Ageous", decision and decision.winner and decision.winner.name)
+	RandomRoll = previousRoll
+	UnitName = previousName
+	SK.Chat:CancelPendingRoll()
+	restore()
+end)
+
+test("a cancelled trade is not delivered when the item returns to another slot", function()
+	clearList()
+	local session = SK.Saved:Session()
+	session.needsTrade = {
+		{
+			id = "trade-1",
+			winner = "Ann",
+			name = "Sword",
+			link = "item:12345",
+			itemID = 12345,
+		},
+	}
+	local slots = {
+		[0] = {
+			[1] = { link = "item:12345", count = 1 },
+		},
+	}
+	local tradeSlots = {}
+	local cursor = nil
+	local previousName = UnitName
+	local previousNum = GetContainerNumSlots
+	local previousLink = GetContainerItemLink
+	local previousInfo = GetContainerItemInfo
+	local previousCursor = CursorHasItem
+	local previousPickup = PickupContainerItem
+	local previousTrade = GetTradePlayerItemLink
+	local previousClick = ClickTradeButton
+	UnitName = function(unit)
+		if unit == "npc" then
+			return "Ann"
+		end
+		return "Ageous"
+	end
+	GetContainerNumSlots = function(bag)
+		if bag == 0 then
+			return 4
+		end
+		return 0
+	end
+	GetContainerItemLink = function(bag, slot)
+		local row = slots[bag] and slots[bag][slot]
+		return row and row.link
+	end
+	GetContainerItemInfo = function(bag, slot)
+		local row = slots[bag] and slots[bag][slot]
+		if not row then
+			return nil
+		end
+		return row.link, row.count, false
+	end
+	CursorHasItem = function()
+		return cursor ~= nil
+	end
+	PickupContainerItem = function(bag, slot)
+		local row = slots[bag] and slots[bag][slot]
+		if row and not cursor then
+			cursor = row
+			slots[bag][slot] = nil
+			return
+		end
+		if cursor and not row then
+			slots[bag] = slots[bag] or {}
+			slots[bag][slot] = cursor
+			cursor = nil
+		end
+	end
+	GetTradePlayerItemLink = function(index)
+		return tradeSlots[index]
+	end
+	ClickTradeButton = function(index)
+		if cursor then
+			tradeSlots[index] = cursor.link
+			cursor = nil
+		end
+	end
+	SK.Events:Fire("TRADE_SHOW")
+	assert(slots[0][1] == nil, "item stayed in the original slot")
+	assert(#session.needsTrade == 1)
+	slots[0][3] = { link = "item:12345", count = 1 }
+	tradeSlots[1] = nil
+	SK.Events:Fire("TRADE_REQUEST_CANCEL")
+	SK.Events:Fire("TRADE_CLOSED")
+	assert(#session.needsTrade == 1, "cancelled trade was delivered")
+	SK.Events:Fire("TRADE_SHOW")
+	SK.Events:Fire("TRADE_ACCEPT_UPDATE", 1, 1)
+	slots[0][3] = nil
+	tradeSlots[1] = nil
+	SK.Events:Fire("TRADE_CLOSED")
+	assert(#session.needsTrade == 0, "completed trade stayed in needs trade")
+	UnitName = previousName
+	GetContainerNumSlots = previousNum
+	GetContainerItemLink = previousLink
+	GetContainerItemInfo = previousInfo
+	CursorHasItem = previousCursor
+	PickupContainerItem = previousPickup
+	GetTradePlayerItemLink = previousTrade
+	ClickTradeButton = previousClick
+	SK.Saved:Character()
+end)
+
+test("history opacity minimap and layout stay on this character", function()
+	local previousName = UnitName
+	local previousRealm = GetRealmName
+	GetRealmName = function()
+		return "Realm"
+	end
+	UnitName = function()
+		return "Ann", "Smith"
+	end
+	SK.Saved:Character()
+	SK.History:Clear()
+	SK.Settings:Get().opacity = 0.25
+	SK.Settings:SetMinimapShown(false)
+	SK.Saved:Character().minimapAngle = 40
+	SK.Saved:Character().layout.main = { point = "LEFT", x = 12, y = 4 }
+	SKDB.layout = SK.Saved:Character().layout
+	assert(SK.History:Append({ type = "loot", action = "MS", name = "Ann" }) == true)
+	UnitName = function()
+		return "Bob", "Jones"
+	end
+	SK.Saved:Character()
+	assert(#SK.History:Events() == 0, "bob saw ann history")
+	assert(math.abs(SK.Settings:Get().opacity - 0.95) < 0.001, tostring(SK.Settings:Get().opacity))
+	assert(SK.Settings:Get().minimapShown ~= false)
+	assert(SK.Saved:Character().minimapAngle == nil)
+	assert(SK.Saved:Character().layout.main == nil)
+	assert(SK.History:Append({ type = "loot", action = "OS", name = "Bob" }) == true)
+	SK.History:Clear()
+	assert(#SK.History:Events() == 0)
+	UnitName = function()
+		return "Ann", "Smith"
+	end
+	SK.Saved:Character()
+	assert(#SK.History:Events() == 1, tostring(#SK.History:Events()))
+	assert(SK.History:Events()[1].name == "Ann")
+	assert(math.abs(SK.Settings:Get().opacity - 0.25) < 0.001, tostring(SK.Settings:Get().opacity))
+	assert(SK.Settings:Get().minimapShown == false)
+	assert(SK.Saved:Character().minimapAngle == 40)
+	assert(SKDB.layout.main and SKDB.layout.main.x == 12, tostring(SKDB.layout.main and SKDB.layout.main.x))
+	UnitName = previousName
+	GetRealmName = previousRealm
+	SK.Saved:Character()
+end)
+
+test("locking a long raid paces addon messages", function()
+	resetWorld()
+	for i = 1, 24 do
+		add("Raider" .. i, "Warrior")
+	end
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = true
+	group.lootMethod = "group"
+	applyGroup()
+	local previousInfo = GetRaidRosterInfo
+	local previousNum = GetNumGroupMembers
+	GetRaidRosterInfo = nil
+	GetNumGroupMembers = nil
+	local sent = {}
+	local previous = C_ChatInfo
+	C_ChatInfo = {
+		SendAddonMessage = function()
+		end,
+	}
+	local drain = 0
+	while SK.Sync:Pump(0.3) > 0 and drain < 400 do
+		drain = drain + 1
+	end
+	C_ChatInfo = {
+		SendAddonMessage = function(_, text)
+			table.insert(sent, text)
+		end,
+	}
+	local err = SK.Session:LockRaid()
+	assert(not err, err or "")
+	local immediate = #sent
+	assert(immediate > 0, "lock sent nothing")
+	assert(immediate <= 4, "burst " .. tostring(immediate))
+	local guard = 0
+	while true do
+		local before = #sent
+		local left = SK.Sync:Pump(0.3)
+		local took = #sent - before
+		assert(took <= 1, "pump sent " .. tostring(took))
+		guard = guard + 1
+		assert(guard < 400, "pump did not finish")
+		if left == 0 then
+			break
+		end
+	end
+	local history = 0
+	local snapshot = 0
+	for i = 1, #sent do
+		if string.sub(sent[i], 1, 2) == "H|" then
+			history = history + 1
+		elseif string.sub(sent[i], 1, 2) == "B," then
+			snapshot = snapshot + 1
+		end
+	end
+	assert(history == 24, tostring(history))
+	assert(snapshot >= 1, "missing team snapshot")
+	assert(#sent > immediate, "nothing was paced")
+	C_ChatInfo = previous
+	GetRaidRosterInfo = previousInfo
+	GetNumGroupMembers = previousNum
+	SK.Session:Unlock()
+	solo()
+end)
+
+test("debug lines stay in memory and out of saved variables", function()
+	local opens = 0
+	local previousOpen = io.open
+	io.open = function(...)
+		opens = opens + 1
+		return previousOpen(...)
+	end
+	SKDB.debugLog = { "kept from a previous session" }
+	SK.Debug.lines = {}
+	SK.Debug:AttachSaved()
+	assert(SKDB.debugLog == nil, "saved debug log was kept")
+	assert(#SK.Debug.lines == 0, "saved debug lines were loaded back")
+	SK.Debug.on = false
+	SK.Debug:Line("Test", "ping", "one")
+	SK.Debug:Line("Test", "ping", "two")
+	assert(SKDB.debugLog == nil, "a debug line was saved")
+	assert(#SK.Debug.lines == 2, tostring(#SK.Debug.lines))
+	assert(string.find(SK.Debug.lines[2], "two", 1, true), SK.Debug.lines[2])
+	for i = 1, 450 do
+		SK.Debug:Line("Test", "cap", tostring(i))
+	end
+	assert(#SK.Debug.lines == 400, tostring(#SK.Debug.lines))
+	assert(SKDB.debugLog == nil, "the capped log was saved")
+	assert(opens == 0, "debug opened a log file")
+	assert(not string.find(SK.Debug:Status(), "Projects", 1, true), SK.Debug:Status())
+	io.open = previousOpen
+end)
+
+test("a failed master loot give can still auto-queue that slot", function()
+	solo()
+	group.lootMethod = "master"
+	applyGroup()
+	local session = SK.Saved:Session()
+	session.waiting = {}
+	session.live = nil
+	local previousAuto = SK.Settings:Get().autoAdd
+	SK.Settings:Get().autoAdd = true
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local slots = {}
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousType = GetLootSlotType
+	local previousGive = GiveMasterLoot
+	GetLootSlotType = nil
+	GetNumLootItems = function()
+		return #slots
+	end
+	GetLootSlotLink = function(slot)
+		return slots[slot]
+	end
+	local function useSlots(list)
+		slots = {}
+		for i = 1, #list do
+			slots[i] = list[i]
+		end
+	end
+	local function openCorpse()
+		SK.Events:Fire("LOOT_CLOSED")
+		SK.Events:Fire("LOOT_OPENED")
+	end
+	local ok, err = pcall(function()
+		session.waiting = {}
+		useSlots({ green })
+		GiveMasterLoot = function()
+			error("give failed")
+		end
+		openCorpse()
+		local gave, giveErr = pcall(GiveMasterLoot, 1, 1)
+		assert(not gave, "the failed give was swallowed")
+		assert(giveErr, "missing give error")
+		SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+		assert(#session.waiting == 1, "an errored give blocked the later queue")
+
+		session.waiting = {}
+		useSlots({ green })
+		GiveMasterLoot = function()
+		end
+		openCorpse()
+		GiveMasterLoot(1, 1)
+		SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+		assert(#session.waiting == 1, "a give that left the item blocked the later queue")
+
+		session.waiting = {}
+		useSlots({ green })
+		GiveMasterLoot = function(slot)
+			table.remove(slots, slot)
+		end
+		openCorpse()
+		GiveMasterLoot(1, 1)
+		SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+		assert(#session.waiting == 0, "a successful give was auto-queued")
+
+		session.waiting = {}
+		useSlots({ green, green })
+		GiveMasterLoot = function(slot)
+			table.remove(slots, slot)
+		end
+		openCorpse()
+		GiveMasterLoot(1, 1)
+		SK.Events:Fire("LOOT_SLOT_CLEARED", 1)
+		assert(#session.waiting == 0, "giving one of two identical items was auto-queued")
+	end)
+	session.waiting = {}
+	session.live = nil
+	SK.Settings:Get().autoAdd = previousAuto
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetLootSlotType = previousType
+	GiveMasterLoot = previousGive
+	SK.Events:Fire("LOOT_CLOSED")
+	solo()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("ending the raid clears waiting, needs trade, and the live item", function()
+	clearList()
+	add("Ann", "Warrior")
+	local err = SK.List:AddPug("Fill", "Mage")
+	assert(not err, err or "")
+	err = SK.Session:LockRaid()
+	assert(not err, err or "")
+	local session = SK.Saved:Session()
+	session.plus = { ann = 2 }
+	session.waiting = {
+		{ id = "w1", link = "item:1", name = "Sword" },
+	}
+	session.needsTrade = {
+		{ id = "t1", link = "item:2", name = "Staff", winner = "Ann" },
+	}
+	session.live = { state = "open", name = "Ring", link = "item:3" }
+	session.selected = "w1"
+	assert(SK.Session:TeamIsLocked() == true)
+	err = SK.List:EndRaid()
+	assert(not err, err or "")
+	assert(not SK.List:Find("Fill"), "pug stayed")
+	assert(SK.List:Find("Ann"), "core was dropped")
+	assert(SK.Session:TeamIsLocked() ~= true)
+	assert(session.plus == nil, "plus counts stayed")
+	assert(#SK.Session:Waiting() == 0, "waiting stayed")
+	assert(#SK.Session:NeedsTrade() == 0, "needs trade stayed")
+	assert(SK.Session:Live() == nil, "live item stayed")
+	assert(session.selected == nil, "the waiting selection stayed")
+end)
+
+local function choiceNames(list)
+	local copy = {}
+	for i = 1, #list do
+		copy[i] = list[i]
+	end
+	table.sort(copy)
+	return table.concat(copy, ",")
+end
+
+test("choices are bid ms os pass for both seeding branches", function()
+	local seeded = { status = "Present", position = 1 }
+	local open = { status = "Present" }
+	local expected = "Bid,MS,OS,Pass"
+	assert(choiceNames(SK.Rules.Priority.Choices(seeded, true)) == expected, choiceNames(SK.Rules.Priority.Choices(seeded, true)))
+	assert(choiceNames(SK.Rules.Priority.Choices(seeded, false)) == expected, choiceNames(SK.Rules.Priority.Choices(seeded, false)))
+	assert(choiceNames(SK.Rules.Priority.Choices(open, true)) == expected, choiceNames(SK.Rules.Priority.Choices(open, true)))
+	assert(choiceNames(SK.Rules.Priority.Choices(open, false)) == expected, choiceNames(SK.Rules.Priority.Choices(open, false)))
+	local blocked = { "Bench", "Absent", "No-call/no-show" }
+	for i = 1, #blocked do
+		local row = { status = blocked[i], position = 1 }
+		assert(#SK.Rules.Priority.Choices(row, true) == 0, blocked[i])
+		assert(#SK.Rules.Priority.Choices(row, false) == 0, blocked[i])
+	end
+end)
+
+test("decide prefers the better bid and leaves passes and loose bids out", function()
+	local decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Bid", position = 4 },
+		{ name = "Bob", choice = "Bid", position = 2 },
+		{ name = "Cal", choice = "Bid" },
+		{ name = "Dee", choice = "Pass" },
+	}, false, nil)
+	assert(decision.winner and decision.winner.name == "Bob", decision.winner and decision.winner.name or "no winner")
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "Pass" },
+		{ name = "Bob", choice = "OS", roll = 8 },
+	}, false, nil)
+	assert(decision.winner and decision.winner.name == "Bob", decision.winner and decision.winner.name or "no winner")
+	decision = SK.Rules.Priority.Decide({
+		{ name = "Ann", choice = "MS", roll = 40, position = 1 },
+		{ name = "Bob", choice = "MS", roll = 40, position = 3 },
+	}, false, nil)
+	assert(decision.winner == nil, decision.winner and decision.winner.name or "")
+	assert(decision.tie and decision.tie.tier == "MS", decision.tie and decision.tie.tier or "no tie")
+	assert(#decision.tie.names == 2, tostring(decision.tie and #decision.tie.names))
+end)
+
+test("bid drop down swaps with the next name and stops on a hold", function()
+	local function placed()
+		return {
+			{ name = "Ann", position = 1 },
+			{ name = "Bob", position = 2 },
+			{ name = "Cal", position = 3, hold = true },
+		}
+	end
+	local function byName(moved)
+		local map = {}
+		for i = 1, #moved do
+			map[moved[i].name] = moved[i].position
+		end
+		return map
+	end
+	local moved = SK.Rules.Placement.BidDrop(placed(), "Ann", {}, "down")
+	local spot = byName(moved)
+	assert(spot.Ann == 2 and spot.Bob == 1 and spot.Cal == 3, "ann " .. tostring(spot.Ann))
+	moved = SK.Rules.Placement.BidDrop(placed(), "Bob", {}, "down")
+	spot = byName(moved)
+	assert(spot.Ann == 1 and spot.Bob == 2 and spot.Cal == 3, "bob " .. tostring(spot.Bob))
+	local last = {
+		{ name = "Ann", position = 1 },
+		{ name = "Bob", position = 2 },
+	}
+	moved = SK.Rules.Placement.BidDrop(last, "Bob", {}, "down")
+	spot = byName(moved)
+	assert(spot.Ann == 1 and spot.Bob == 2, "last " .. tostring(spot.Bob))
+	local missing = { { name = "Ann", position = 1 } }
+	moved = SK.Rules.Placement.BidDrop(missing, "Nobody", {}, "last")
+	assert(moved == missing, "an unknown winner was rewritten")
+end)
+
+test("drop no-calls moves a no-call down and leaves the last name", function()
+	solo()
+	local nocallMode, nocallSteps = SK.Settings:StatusRule("No-call/no-show")
+	local absentMode, absentSteps = SK.Settings:StatusRule("Absent")
+	local benchMode, benchSteps = SK.Settings:StatusRule("Bench")
+	SK.Settings:SetStatusRule("No-call/no-show", "demote", 2)
+	SK.Settings:SetStatusRule("Absent", "hold", 1)
+	SK.Settings:SetStatusRule("Bench", "raise", 1)
+	local rows = {
+		{ name = "Ann", position = 1, status = "Present", pug = false },
+		{ name = "Bob", position = 2, status = "No-call/no-show", pug = false },
+		{ name = "Cal", position = 3, status = "Present", pug = false },
+		{ name = "Dee", position = 4, status = "Absent", pug = false },
+		{ name = "Eve", position = 5, status = "Bench", pug = false },
+		{ name = "Fill", position = 6, status = "Pug/fill", pug = true },
+	}
+	local notes = SK.Rules.Reconcile.DropNoCalls(rows)
+	local spot = {}
+	for i = 1, #rows do
+		spot[rows[i].name] = rows[i].position
+	end
+	assert(spot.Ann == 1, tostring(spot.Ann))
+	assert(spot.Cal == 2, tostring(spot.Cal))
+	assert(spot.Dee == 3, tostring(spot.Dee))
+	assert(spot.Bob == 4, tostring(spot.Bob))
+	assert(spot.Eve == 5, tostring(spot.Eve))
+	assert(spot.Fill == 6, tostring(spot.Fill))
+	assert(notes.bob == "Down 2", tostring(notes.bob))
+	assert(notes.dee == nil and notes.eve == nil and notes.fill == nil, "someone else was noted")
+	local last = {
+		{ name = "Ann", position = 1, status = "Present" },
+		{ name = "Bob", position = 2, status = "No-call/no-show" },
+	}
+	notes = SK.Rules.Reconcile.DropNoCalls(last)
+	assert(last[1].position == 1 and last[2].position == 2, "the last no-call moved")
+	assert(notes.bob == "Stays last", tostring(notes.bob))
+	SK.Settings:SetStatusRule("No-call/no-show", nocallMode, nocallSteps)
+	SK.Settings:SetStatusRule("Absent", absentMode, absentSteps)
+	SK.Settings:SetStatusRule("Bench", benchMode, benchSteps)
+end)
+
+test("windows can read settings before saved variables load", function()
+	local previous = SKDB
+	SKDB = nil
+	local settings = SK.Saved:Settings()
+	assert(settings.timer == 15, tostring(settings.timer))
+	assert(settings.modernUI == true)
+	assert(SK.Settings:Get().opacity == 0.95, tostring(SK.Settings:Get().opacity))
+	assert(SK.Settings:Get().minimapShown == true)
+	local row = SK.Saved:Character()
+	assert(type(row.history) == "table" and type(row.history.events) == "table")
+	assert(type(row.layout) == "table")
+	assert(row.opacity == 0.95)
+	assert(row.minimapShown == true)
+	assert(SK.Saved:History() == row.history)
+	assert(type(SK.Saved:List()) == "table")
+	assert(type(SK.Saved:Session().waiting) == "table")
+	assert(SKDB == nil, "saved variables were created before they loaded")
+	SKDB = previous
+	SK.Saved:Character()
+end)
+
+test("a secret instance kind does not keep the away ticker in the raid", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.raidSawGroup = nil
+	session.locked = false
+	local previous = GetInstanceInfo
+	GetInstanceInfo = function()
+		return "Karazhan", "raid"
+	end
+	issecretvalue = function(value)
+		return value == "raid"
+	end
+	SK.Session:CheckAway()
+	assert(session.raidSawGroup ~= true, "a secret instance kind counted as a raid")
+	issecretvalue = nil
+	GetInstanceInfo = previous
+	solo()
+end)
+
+test("a secret character name does not fail the away check", function()
+	solo()
+	local session = SK.Saved:Session()
+	session.raidSawGroup = true
+	session.raidOfficer = "Ageous"
+	session.locked = true
+	session.awaySince = nil
+	local previous = UnitName
+	UnitName = function()
+		return "Ageous"
+	end
+	issecretvalue = function(value)
+		return value == "Ageous"
+	end
+	SK.Session:CheckAway()
+	assert(session.awaySince == nil, "a secret name was compared")
+	UnitName = previous
+	issecretvalue = nil
+	session.raidSawGroup = nil
+	session.raidOfficer = nil
+	session.locked = false
+	solo()
+end)
+
+test("a secret master looter flag does not make you the officer", function()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = nil
+	applyGroup()
+	local secret = {}
+	local previous = IsMasterLooter
+	IsMasterLooter = function()
+		return secret
+	end
+	issecretvalue = function(value)
+		return value == secret
+	end
+	assert(SK.Session:IsOfficer() == false, "a secret master looter flag counted")
+	IsMasterLooter = previous
+	issecretvalue = nil
+	solo()
+end)
+
+test("a secret loot method does not make you the master looter", function()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	applyGroup()
+	local previousMaster = IsMasterLooter
+	local previousMethod = GetLootMethod
+	local previousParty = C_PartyInfo
+	IsMasterLooter = nil
+	C_PartyInfo = nil
+	GetLootMethod = function()
+		return "master", 0, nil
+	end
+	issecretvalue = function(value)
+		return value == "master"
+	end
+	assert(SK.Session:IsOfficer() == false, "a secret loot method counted")
+	IsMasterLooter = previousMaster
+	GetLootMethod = previousMethod
+	C_PartyInfo = previousParty
+	issecretvalue = nil
+	solo()
+end)
+
+test("a secret loot link is skipped and the next slot is kept", function()
+	solo()
+	local secret = {}
+	local green = "|cff1eff00|Hitem:12345|h[Green Sword]|h|r"
+	local previousNum = GetNumLootItems
+	local previousLink = GetLootSlotLink
+	local previousType = GetLootSlotType
+	GetNumLootItems = function()
+		return 2
+	end
+	GetLootSlotLink = function(slot)
+		if slot == 1 then
+			return secret
+		end
+		return green
+	end
+	GetLootSlotType = nil
+	LOOT_SLOT_ITEM = nil
+	issecretvalue = function(value)
+		return value == secret
+	end
+	local items = SK.Session:PendingItems()
+	local found = false
+	for i = 1, #items do
+		if items[i].itemID == 12345 then
+			found = true
+		end
+	end
+	assert(found, "the plain loot slot was dropped")
+	issecretvalue = nil
+	GetNumLootItems = previousNum
+	GetLootSlotLink = previousLink
+	GetLootSlotType = previousType
+	solo()
+end)
+
+test("a secret item and equip slot do not throw", function()
+	local secret = {}
+	issecretvalue = function(value)
+		return value == secret or value == "INVTYPE_HEAD"
+	end
+	local info = SK.Item.Describe(secret)
+	assert(info.name == nil and info.itemID == nil, "a secret item was read")
+	local previous = C_Item
+	C_Item = {
+		GetItemInfo = function()
+			return "Helm", "link", 4, nil, nil, nil, nil, nil, "INVTYPE_HEAD"
+		end,
+	}
+	assert(SK.Item.Slot(99) == nil, tostring(SK.Item.Slot(99)))
+	C_Item = previous
+	issecretvalue = nil
+end)
+
+test("a secret class token is not a class name", function()
+	issecretvalue = function(value)
+		return value == "Warrior" or value == "WARRIOR"
+	end
+	assert(SK.ClassName("Warrior") == nil, tostring(SK.ClassName("Warrior")))
+	group.inGroup = true
+	group.inRaid = true
+	applyGroup()
+	local previousNum = GetNumGroupMembers
+	local previousInfo = GetRaidRosterInfo
+	GetNumGroupMembers = function()
+		return 1
+	end
+	GetRaidRosterInfo = function()
+		return "Ann", nil, nil, nil, "Warrior", "WARRIOR"
+	end
+	local members = SK.Roster:Members()
+	assert(members.ann and members.ann.class == "", tostring(members.ann and members.ann.class))
+	issecretvalue = nil
+	GetNumGroupMembers = previousNum
+	GetRaidRosterInfo = previousInfo
+	solo()
+end)
+
+test("a secret sender does not drop the rest of an addon message", function()
+	group.inGroup = true
+	group.inRaid = true
+	group.leader = false
+	group.lootMethod = "group"
+	applyGroup()
+	assert(SK.Session:IsOfficer() == false, "the raider was treated as the officer")
+	local secret = {}
+	issecretvalue = function(value)
+		return value == secret
+	end
+	local session = SK.Saved:Session()
+	session.pendingRemote = nil
+	session.waiting = {}
+	SK.Events:Fire("CHAT_MSG_ADDON", SK.PREFIX, "P,10=Sword", "RAID", secret)
+	local items = SK.Session:PendingItems()
+	local found = false
+	for i = 1, #items do
+		if items[i].itemID == 10 then
+			found = true
+		end
+	end
+	assert(found, "the addon message was dropped")
+	issecretvalue = nil
+	session.pendingRemote = nil
+	solo()
+end)
+
+test("GiveMasterLoot stays in place when hooksecurefunc is missing", function()
+	local previousHook = hooksecurefunc
+	hooksecurefunc = nil
+	local marker = function()
+	end
+	local previousGive = GiveMasterLoot
+	GiveMasterLoot = marker
+	SK.Events:Fire("LOOT_OPENED")
+	assert(GiveMasterLoot == marker, "GiveMasterLoot was replaced")
+	GiveMasterLoot = previousGive
+	hooksecurefunc = previousHook
+end)
+
+test("a secret loot quality is not compared", function()
+	local gray = "|cff9d9d9d|Hitem:99|h[Gray]|h|r"
+	local previous = GetLootSlotInfo
+	GetLootSlotInfo = function()
+		return nil, nil, nil, 4, nil
+	end
+	issecretvalue = function(value)
+		return value == 4
+	end
+	assert(SK.Session:MeetsLootThreshold(gray, 1) == false, "a secret quality passed the threshold")
+	GetLootSlotInfo = previous
+	issecretvalue = nil
+end)
+
+test("modern ui stays off only after the checkbox saves off", function()
+	local previous = SKDB
+	SKDB = { settings = { timer = 15 } }
+	SK.Saved:Init()
+	assert(SKDB.settings.modernUI == true, "a missing checkbox saved classic")
+	SKDB.settings.modernUI = false
+	SK.Saved:Init()
+	assert(SKDB.settings.modernUI == false, "an unchecked box was turned back on")
+	SK.Settings:Reset()
+	assert(SK.Settings:Get().modernUI == true, "reset left classic on")
+	SKDB = previous
 end)
 
 if failed > 0 then

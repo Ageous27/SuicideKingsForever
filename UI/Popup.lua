@@ -61,6 +61,10 @@ applyPopupLayout()
 frame:Hide()
 tinsert(UISpecialFrames, frame:GetName())
 
+local function modernOn()
+	return SK.Style and SK.Style:On() and true or false
+end
+
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", -2, -2)
 
@@ -123,7 +127,7 @@ barBack:SetSize(190, 12)
 local bar = CreateFrame("StatusBar", nil, frame)
 bar:SetPoint("TOPLEFT", barBack, "TOPLEFT", 1, -1)
 bar:SetPoint("BOTTOMRIGHT", barBack, "BOTTOMRIGHT", -1, 1)
-bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 bar:SetStatusBarColor(1, 0.82, 0)
 bar:SetMinMaxValues(0, 15)
 bar:SetValue(15)
@@ -149,6 +153,31 @@ local buttons = {}
 local order = { "Bid", "Roll", "MS", "OS", "Pass" }
 local current = nil
 local applied = nil
+
+local function popupLeaderLine()
+	local view = SK.Session.LeaderView and SK.Session:LeaderView()
+	if not view then
+		return "No bids yet."
+	end
+	local name = view.name or ""
+	if SK.Style and SK.Style.ColorName then
+		name = SK.Style:ColorName(view.name, view.class)
+	end
+	if view.choice == "Bid" then
+		local where = view.detail or ""
+		if where == "" then
+			where = "unseeded"
+		elseif where ~= "unseeded" then
+			where = "position " .. where
+		end
+		return name .. "  ·  Bid  ·  " .. where
+	end
+	if view.choice == "MS" or view.choice == "OS" or view.choice == "Roll" then
+		local num = (view.detail and view.detail ~= "") and view.detail or "—"
+		return name .. "  ·  " .. view.choice .. "  ·  " .. num
+	end
+	return name .. "  ·  " .. (view.choice or "")
+end
 
 local function choiceLine(choice, roll)
 	local text = "Your choice: " .. tostring(choice or "")
@@ -338,7 +367,14 @@ local function refresh(reason)
 	frame:Raise()
 	itemText:SetText(SK.Item.ChatLink(live) or "Item")
 	whoText:SetText(personLine(name))
-	winningText:SetText(SK.Session:LeadingLine())
+	if modernOn() then
+		winningText:SetText(popupLeaderLine())
+		if frame.itemIcon then
+			frame.itemIcon:SetTexture(live.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+		end
+	else
+		winningText:SetText(SK.Session:LeadingLine())
+	end
 	local duration = live.duration or 15
 	if duration < 1 then
 		duration = 15
@@ -351,25 +387,68 @@ local function refresh(reason)
 	for i = 1, #allowed do
 		shown[allowed[i]] = true
 	end
+	local shownOrder = {}
+	for i = 1, #order do
+		if shown[order[i]] then
+			table.insert(shownOrder, order[i])
+		end
+	end
 	local x = 16
+	local gap = 6
+	local buttonW = 46
+	local buttonY = 44
+	if modernOn() then
+		local count = #shownOrder
+		if count < 1 then
+			count = 1
+		end
+		local inner = (frame:GetWidth() or 300) - 16
+		buttonW = math.floor((inner - gap * (count - 1)) / count)
+		if buttonW < 36 then
+			buttonW = 36
+		end
+		x = 8
+		buttonY = 26
+	end
 	for i = 1, #order do
 		local choice = order[i]
 		local button = buttons[choice]
 		if shown[choice] then
-			button:ClearAllPoints()
-			button:SetPoint("BOTTOMLEFT", x, 44)
-			button:Show()
-			local font = button:GetFontString()
-			if font then
-				if current == choice then
-					font:SetTextColor(1, 0.82, 0)
-				else
-					font:SetTextColor(1, 1, 1)
+			if modernOn() and SK.Style then
+				local mirror = button.skfMirror or SK.Style:Adopt(button, frame)
+				if mirror then
+					button.skfParked = true
+					button:Hide()
+					mirror:ClearAllPoints()
+					mirror:SetSize(buttonW, 22)
+					mirror:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", x, buttonY)
+					mirror:Show()
+					SK.Style:FlatButton(mirror, "quiet")
+					SK.Style:GoldOutline(mirror, current == choice)
+				end
+			else
+				if button.skfMirror then
+					button.skfMirror:Hide()
+				end
+				button.skfParked = nil
+				button:ClearAllPoints()
+				button:SetPoint("BOTTOMLEFT", x, buttonY)
+				button:Show()
+				local font = button.GetFontString and button:GetFontString()
+				if font then
+					if current == choice then
+						font:SetTextColor(1, 0.82, 0)
+					else
+						font:SetTextColor(1, 1, 1)
+					end
 				end
 			end
-			x = x + 52
+			x = x + (modernOn() and (buttonW + gap) or 52)
 		else
 			button:Hide()
+			if button.skfMirror then
+				button.skfMirror:Hide()
+			end
 		end
 	end
 end
@@ -426,6 +505,174 @@ frame:SetScript("OnUpdate", function()
 	bar:SetMinMaxValues(0, math.max(1, duration))
 	bar:SetValue(math.min(duration, remain))
 	barText:SetText(math.ceil(remain) .. "s")
+	if modernOn() and frame.seconds then
+		frame.seconds:SetText(math.ceil(remain) .. "s")
+	end
 	itemText:SetText(SK.Item.ChatLink(live))
-	winningText:SetText(SK.Session:LeadingLine())
+	if modernOn() then
+		winningText:SetText(popupLeaderLine())
+		if frame.itemIcon then
+			frame.itemIcon:SetTexture(live.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+		end
+	else
+		winningText:SetText(SK.Session:LeadingLine())
+	end
 end)
+
+local popupMoved = {}
+local popupReady = false
+local popupDressed = false
+local function takePopup(widget)
+	if widget and not widget.skfCap then
+		SK.Style:Capture(widget)
+		popupMoved[#popupMoved + 1] = widget
+	end
+end
+local function applyPopupChrome()
+	if not popupReady then
+		takePopup(itemButton)
+		takePopup(bar)
+		takePopup(winningText)
+		takePopup(close)
+		takePopup(whoText)
+		takePopup(footnote)
+		takePopup(barBack)
+		takePopup(barText)
+		for i = 1, #order do
+			takePopup(buttons[order[i]])
+		end
+		popupReady = true
+	end
+	local on = modernOn()
+	frame:SetSize(on and 300 or 286, on and 90 or 161)
+	if not on or not SK.Style then
+		frame.skfModern = false
+		frame:SetBackdrop(BACKDROP)
+		frame:SetBackdropColor(1, 1, 1, 1)
+		frame:SetBackdropBorderColor(1, 1, 1, 1)
+		SK.Style.parkedOn = false
+		for i = 1, #order do
+			local button = buttons[order[i]]
+			if button.skfMirror then
+				button.skfMirror:Hide()
+			end
+			button.skfParked = nil
+			SK.Style:GoldOutline(button, false)
+		end
+		if frame.skfX then
+			frame.skfX:Hide()
+		end
+		if frame.itemIcon then
+			frame.itemIcon:Hide()
+		end
+		if frame.seconds then
+			frame.seconds:Hide()
+		end
+		if frame.modernName then
+			frame.modernName:Hide()
+		end
+		if frame.modernLead then
+			frame.modernLead:Hide()
+		end
+		if frame.timerLine then
+			frame.timerLine:Hide()
+		end
+		itemButton:Show()
+		close:Show()
+		whoText:Show()
+		footnote:Show()
+		bar:Show()
+		barBack:Show()
+		barText:Show()
+		winningText:Show()
+		return
+	end
+	SK.Style.parkedOn = true
+	if not popupDressed then
+		SK.Style:Dress(frame)
+		popupDressed = true
+	else
+		SK.Style:Panel(frame, false)
+	end
+	if not frame.skfX then
+		local xbtn = CreateFrame("Button", nil, frame)
+		xbtn:SetSize(12, 12)
+		xbtn:SetPoint("TOPRIGHT", -6, -6)
+		local mark = xbtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		mark:SetPoint("CENTER")
+		mark:SetText("×")
+		xbtn:SetFontString(mark)
+		xbtn:SetScript("OnClick", function()
+			frame.dismissed = frame.token
+			frame:Hide()
+		end)
+		frame.skfX = xbtn
+		local icon = frame:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(16, 16)
+		icon:SetPoint("TOPLEFT", 8, -6)
+		icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+		frame.itemIcon = icon
+		local seconds = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		seconds:SetPoint("RIGHT", xbtn, "LEFT", -4, 0)
+		seconds:SetJustifyH("RIGHT")
+		seconds:SetText("")
+		frame.seconds = seconds
+	end
+	if not frame.modernName then
+		local name = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		name:SetPoint("LEFT", frame.itemIcon, "RIGHT", 6, 0)
+		name:SetPoint("RIGHT", frame.seconds, "LEFT", -6, 0)
+		name:SetJustifyH("LEFT")
+		name:SetWordWrap(false)
+		name:SetHeight(16)
+		frame.modernName = name
+		local lead = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		lead:SetPoint("BOTTOMLEFT", 8, 30)
+		lead:SetPoint("BOTTOMRIGHT", -8, 30)
+		lead:SetJustifyH("LEFT")
+		lead:SetTextColor(0.93, 0.93, 0.95)
+		frame.modernLead = lead
+		local line = frame:CreateTexture(nil, "ARTWORK")
+		line:SetColorTexture(1, 0.82, 0, 1)
+		line:SetSize(268, 2)
+		line:SetPoint("TOPLEFT", frame.itemIcon, "BOTTOMLEFT", 0, -3)
+		frame.timerLine = line
+		if hooksecurefunc then
+			hooksecurefunc(itemText, "SetText", function(_, text)
+				if frame.modernName then
+					frame.modernName:SetText(text or "")
+				end
+			end)
+			hooksecurefunc(winningText, "SetText", function(_, text)
+				if frame.modernLead then
+					frame.modernLead:SetText(text or "")
+				end
+			end)
+			hooksecurefunc(barText, "SetText", function(_, text)
+				if frame.seconds then
+					frame.seconds:SetText(text or "")
+				end
+			end)
+		end
+	end
+	frame.skfX:Show()
+	frame.itemIcon:Show()
+	frame.seconds:Show()
+	frame.seconds:SetTextColor(1, 0.82, 0)
+	frame.seconds:SetText(barText:GetText() or "")
+	frame.modernName:Show()
+	frame.modernName:SetText(itemText:GetText() or "")
+	frame.modernLead:Show()
+	frame.modernLead:SetText(winningText:GetText() or "")
+	frame.timerLine:Show()
+	close:Hide()
+	whoText:Hide()
+	footnote:Hide()
+	bar:Hide()
+	barBack:Hide()
+	barText:Hide()
+	itemButton:Hide()
+	winningText:Hide()
+end
+applyPopupChrome()
+SK.UI:RegisterChrome(applyPopupChrome)

@@ -123,6 +123,48 @@ local function bidMessage(text)
 	return text == "bid" or string.sub(text, 1, 4) == "bid " or text == "bid."
 end
 
+local isSelf
+
+local function bidNeedsRoll(name)
+	local live = SK.Session:Live()
+	if not live or (live.state ~= "open" and live.state ~= "rolloff" and live.state ~= "closed") then
+		return false
+	end
+	local row = SK.List:Find(name)
+	if row and not row.pug and not row.position then
+		return true
+	end
+	if SK.Session.PugInRaid and SK.Session:PugInRaid() then
+		return true
+	end
+	return false
+end
+
+local function sameSpeaker(who, sender)
+	local speaker = string.lower(SK.ShortName(sender))
+	local named = string.lower(SK.ShortName(who))
+	if speaker ~= "" and named == speaker then
+		return true
+	end
+	local first = string.match(named, "^(%S+)")
+	return speaker ~= "" and first == speaker
+end
+
+local function recordChatBid(who, where)
+	who = SK.ShortName(who)
+	if who == "" then
+		return
+	end
+	if bidNeedsRoll(who) and isSelf(who) then
+		SK.Chat:RollFor("Bid")
+		return
+	end
+	if not SK.Session:IsOfficer() then
+		return
+	end
+	SK.Session:Respond(who, "Bid", nil, "chat", where)
+end
+
 function SK.Chat:AnnounceBid(name, position)
 	name = SK.ShortName(name)
 	if name == "" then
@@ -132,9 +174,6 @@ function SK.Chat:AnnounceBid(name, position)
 end
 
 local function onTalk(text, sender)
-	if not SK.Session:IsOfficer() then
-		return
-	end
 	sender = SK.ShortName(sender)
 	text = SK.ShortName(text) ~= "" and text or nil
 	if type(issecretvalue) == "function" and issecretvalue(text) then
@@ -152,12 +191,16 @@ local function onTalk(text, sender)
 		who = SK.Trim(who)
 		where = string.gsub(where, "[%.%!%?]+$", "")
 		if who ~= "" and where ~= "" then
-			SK.Session:Respond(who, "Bid", nil, "chat", where)
+			if sameSpeaker(who, sender) then
+				recordChatBid(who, where)
+			else
+				recordChatBid(sender, nil)
+			end
 			return
 		end
 	end
 	if bidMessage(text) then
-		SK.Session:Respond(sender, "Bid", nil, "chat")
+		recordChatBid(sender)
 	end
 end
 
@@ -197,7 +240,7 @@ local function parseRoll(text)
 	return name, roll, low, high
 end
 
-local function isSelf(name)
+function isSelf(name)
 	name = string.lower(SK.Trim(name or ""))
 	if name == "you" or name == "your" or string.find(name, "%f[%a]you%f[%A]") then
 		return true
