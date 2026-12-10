@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to package, for example v0.4.2
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Require the CurseForge token
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          if [[ -z "${CF_API_KEY}" ]]; then
+            echo "Add the CurseForge API token as the repository secret CF_API_KEY."
+            exit 1
+          fi
+
+      - name: Prepare the version and changelog
+        id: prepare
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+        run: bash .github/prepare-release.sh "$RELEASE_TAG"
+
+      # Do not set GITHUB_OAUTH. The packager would open a GitHub release for
+      # the local version tag (0.4.2) instead of the v* tag. The next step
+      # attaches the zip to the v* release.
+      - name: Package and upload to CurseForge
+        uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        with:
+          # Interface 16001 is uploaded as Forever game version 1.60.1.
+          # Add -g 1.60.1 to force that version. The name template drops the
+          # packager's default -forever suffix.
+          args: "-n {package-name}-{project-version}:{project-version}"
+
+      - name: Attach the zip to the GitHub release
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          zipfile=".release/SuicideKingsForever-${VERSION}.zip"
+          if [[ ! -f "$zipfile" ]]; then
+            echo "Expected $zipfile"
+            exit 1
+          fi
+          create_args=(--title "$VERSION" --notes-file CHANGELOG.md)
+          # shellcheck disable=SC2254 # version is a tag suffix, not a pathname
+          if [[ "${VERSION,,}" == *alpha* || "${VERSION,,}" == *beta* ]]; then
+            create_args+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zipfile" --clobber
+          else
+            gh release create "$TAG" "$zipfile" "${create_args[@]}"
+          fi

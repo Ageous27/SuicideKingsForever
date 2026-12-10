@@ -152,3 +152,9 @@ List behavior, the timer, end raid, the disenchanter, auto add, boss loot announ
 - Reset all settings restores those values and window positions. It does not clear the list or history
 - Clear list asks for confirmation and is refused while the raid is locked
 - Clear history asks for confirmation and stays on this character
+
+## Releasing
+
+Pushing a `v*` tag builds `SuicideKingsForever-<version>.zip`, attaches it to the GitHub release, and uploads that same zip to CurseForge.
+
+Create a CurseForge API token at https://authors.curseforge.com/#/settings/api-tokens and add it as the repository secret `CF_API_KEY`. Set `## Version:` in all three `.toc` files to the version without the `v`, then tag. The CurseForge changelog is the GitHub release notes, or the annotated tag message when the release does not exist yet. The steps are in [RELEASING.md](RELEASING.md).
