@@ -106,44 +106,6 @@ local function addMasterButton(original, level, text, fn)
 	original(info, level)
 end
 
-local function appendMasterButton(list, text, fn)
-	if not list or not list.GetName or listHasText(list, text) then
-		return
-	end
-	local name = list:GetName()
-	local count = 0
-	local last = nil
-	for index = 1, 40 do
-		local button = _G[name .. "Button" .. index]
-		if button and button.IsShown and button:IsShown() then
-			count = index
-			last = button
-		end
-	end
-	local button = _G[name .. "Button" .. (count + 1)]
-	if not button or not last then
-		return
-	end
-	button:SetText(text)
-	button.func = fn
-	button:SetScript("OnClick", function(self)
-		if CloseDropDownMenus then
-			CloseDropDownMenus()
-		elseif L_CloseDropDownMenus then
-			L_CloseDropDownMenus()
-		end
-		if self.func then
-			self.func()
-		end
-	end)
-	button:ClearAllPoints()
-	button:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, 0)
-	button:Show()
-	if list.GetHeight and list.SetHeight and button.GetHeight then
-		list:SetHeight((list:GetHeight() or 0) + (button:GetHeight() or 16))
-	end
-end
-
 local masterItemsAdded = false
 
 local function addMasterItems(original, level)
@@ -174,54 +136,71 @@ local function addMasterItems(original, level)
 		addMasterButton(original, level, "SKF - Loot All", lootAll)
 		addMasterButton(original, level, "SKF - Roll", skfRoll)
 	end
-	local list = dropdownList()
-	if list and not listHasText(list, "SKF - Roll") then
-		appendMasterButton(list, "SKF - Loot All", lootAll)
-		appendMasterButton(list, "SKF - Roll", skfRoll)
-	end
 	addingMasterItems = false
 end
 
-local function hideAndExtend()
+local menuJob = false
+
+local function finishMasterMenu()
+	menuJob = false
+	if InCombatLockdown and InCombatLockdown() then
+		sawMasterMenu = false
+		return
+	end
 	hideRequestRollButtons()
+	if sawMasterMenu then
+		sawMasterMenu = false
+		addMasterItems(UIDropDownMenu_AddButton or L_UIDropDownMenu_AddButton, UIDROPDOWNMENU_MENU_LEVEL or 1)
+	end
 	local list = dropdownList()
 	if list and listHasText(list, "Assign Loot") and not listHasText(list, "SKF - Roll") then
 		addMasterItems(UIDropDownMenu_AddButton or L_UIDropDownMenu_AddButton, 1)
 	end
 end
 
-local function wrapRequestRoll()
-	local add = UIDropDownMenu_AddButton or L_UIDropDownMenu_AddButton
-	if type(add) ~= "function" or add == wrappedAddButton then
+local function scheduleMasterMenu()
+	if menuJob then
 		return
 	end
-	local original = add
-	wrappedAddButton = function(info, level)
-		if addingMasterItems then
-			return original(info, level)
-		end
-		if type(info) == "table" and (info.text == "Master Looter" or (MASTER_LOOTER and info.text == MASTER_LOOTER)) then
-			masterItemsAdded = false
-			sawMasterMenu = true
-		elseif type(info) == "table" and masterMenuLabel(info.text) then
-			sawMasterMenu = true
-		end
-		if type(info) == "table" and requestRollLabel(info.text) then
-			return
-		end
-		return original(info, level)
+	menuJob = true
+	if C_Timer and C_Timer.After then
+		C_Timer.After(0, finishMasterMenu)
+		return
 	end
-	if UIDropDownMenu_AddButton then
-		UIDropDownMenu_AddButton = wrappedAddButton
+	finishMasterMenu()
+end
+
+local function noteMasterButton(info)
+	if addingMasterItems or type(info) ~= "table" then
+		return
 	end
-	if L_UIDropDownMenu_AddButton then
-		L_UIDropDownMenu_AddButton = wrappedAddButton
+	if info.text == "Master Looter" or (MASTER_LOOTER and info.text == MASTER_LOOTER) then
+		masterItemsAdded = false
+		sawMasterMenu = true
+	elseif masterMenuLabel(info.text) then
+		sawMasterMenu = true
+	end
+end
+
+local function wrapRequestRoll()
+	if wrappedAddButton or type(hooksecurefunc) ~= "function" then
+		return
+	end
+	local hooked = false
+	if type(UIDropDownMenu_AddButton) == "function" then
+		hooksecurefunc("UIDropDownMenu_AddButton", noteMasterButton)
+		hooked = true
+	end
+	if type(L_UIDropDownMenu_AddButton) == "function" then
+		hooksecurefunc("L_UIDropDownMenu_AddButton", noteMasterButton)
+		hooked = true
+	end
+	if hooked then
+		wrappedAddButton = noteMasterButton
 	end
 end
 
 local hookedMasterMenu = false
-
-local wrappedContextMenu
 
 local function elementText(element)
 	if MenuUtil and MenuUtil.GetElementText then
@@ -269,18 +248,8 @@ local function hideContextRequestRoll(root)
 	end
 	pcall(function()
 		for _, element in root:EnumerateElementDescriptions() do
-			if requestRollLabel(elementText(element)) then
-				if element.AddInitializer then
-					element:AddInitializer(function(frame)
-						frame:Hide()
-						if frame.SetHeight then
-							frame:SetHeight(0.01)
-						end
-					end)
-				end
-				if element.SetEnabled then
-					element:SetEnabled(false)
-				end
+			if requestRollLabel(elementText(element)) and element.SetEnabled then
+				element:SetEnabled(false)
 			end
 		end
 	end)
@@ -309,47 +278,40 @@ local function addContextItems(owner, root)
 	end)
 end
 
-local function wrapContextMenu()
-	if not MenuUtil or type(MenuUtil.CreateContextMenu) ~= "function" or MenuUtil.CreateContextMenu == wrappedContextMenu then
+local hookedContextMenu = false
+
+local function hookContextMenu()
+	if hookedContextMenu or type(hooksecurefunc) ~= "function" then
 		return
 	end
-	local original = MenuUtil.CreateContextMenu
-	wrappedContextMenu = function(owner, generator, ...)
-		if type(generator) ~= "function" then
-			return original(owner, generator, ...)
-		end
-		return original(owner, function(ownerRegion, rootDescription, ...)
-			generator(ownerRegion, rootDescription, ...)
-			addContextItems(ownerRegion or owner, rootDescription)
-		end, ...)
+	if type(Menu) ~= "table" or type(Menu.PopulateDescription) ~= "function" then
+		return
 	end
-	MenuUtil.CreateContextMenu = wrappedContextMenu
+	hookedContextMenu = true
+	-- CreateContextMenu fills the description, then opens the menu. A post-hook
+	-- adds SKF entries before the menu is built and does not replace the Blizzard function.
+	hooksecurefunc(Menu, "PopulateDescription", function(_, ownerRegion, rootDescription)
+		addContextItems(ownerRegion, rootDescription)
+	end)
 end
 
 local function hookMasterMenu()
 	wrapRequestRoll()
-	wrapContextMenu()
+	hookContextMenu()
 	if hookedMasterMenu or not hooksecurefunc then
 		return
 	end
-	local function afterInit()
-		if sawMasterMenu then
-			sawMasterMenu = false
-			addMasterItems(UIDropDownMenu_AddButton or L_UIDropDownMenu_AddButton, UIDROPDOWNMENU_MENU_LEVEL or 1)
-		end
-		hideRequestRollButtons()
-	end
 	if type(UIDropDownMenu_Initialize) == "function" then
-		hooksecurefunc("UIDropDownMenu_Initialize", afterInit)
+		hooksecurefunc("UIDropDownMenu_Initialize", scheduleMasterMenu)
 	end
 	if type(L_UIDropDownMenu_Initialize) == "function" then
-		hooksecurefunc("L_UIDropDownMenu_Initialize", afterInit)
+		hooksecurefunc("L_UIDropDownMenu_Initialize", scheduleMasterMenu)
 	end
 	if type(ToggleDropDownMenu) == "function" then
-		hooksecurefunc("ToggleDropDownMenu", hideAndExtend)
+		hooksecurefunc("ToggleDropDownMenu", scheduleMasterMenu)
 	end
 	if type(L_ToggleDropDownMenu) == "function" then
-		hooksecurefunc("L_ToggleDropDownMenu", hideAndExtend)
+		hooksecurefunc("L_ToggleDropDownMenu", scheduleMasterMenu)
 	end
 	hookedMasterMenu = type(UIDropDownMenu_Initialize) == "function"
 		or type(L_UIDropDownMenu_Initialize) == "function"

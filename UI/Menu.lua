@@ -2,8 +2,9 @@ SK = SK or {}
 SK.UI = SK.UI or {}
 
 function SK.UI.LiftTooltip()
-	GameTooltip:SetFrameStrata("TOOLTIP")
-	GameTooltip:Raise()
+	-- SetFrameStrata/Raise taint GameTooltip. Bar updates that read the tooltip
+	-- then fail at protected calls such as StanceButton:SetShown. Tooltip strata
+	-- is already above SKF windows, so leave the Blizzard tooltip alone.
 end
 
 SK.UI.windows = {}

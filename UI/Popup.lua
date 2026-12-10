@@ -8,7 +8,7 @@ local BACKDROP = {
 }
 
 local frame = CreateFrame("Frame", "SKFRaiderPopup", UIParent, "BackdropTemplate")
-frame:SetSize(286, 143)
+frame:SetSize(286, 161)
 frame:SetFrameStrata("FULLSCREEN_DIALOG")
 frame:SetClampedToScreen(true)
 frame:SetMovable(true)
@@ -133,8 +133,17 @@ barText:SetPoint("CENTER", barBack, "CENTER", 0, 0)
 barText:SetText("15s")
 
 local footnote = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-footnote:SetPoint("BOTTOM", 0, 10)
+footnote:SetPoint("BOTTOM", 0, 28)
+footnote:SetWidth(260)
+footnote:SetJustifyH("CENTER")
 footnote:SetText("Pick a response. You can change it until the roll ends.")
+
+local winningText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+winningText:SetPoint("BOTTOM", 0, 10)
+winningText:SetWidth(260)
+winningText:SetJustifyH("CENTER")
+winningText:SetTextColor(1, 0.82, 0)
+winningText:SetText("")
 
 local buttons = {}
 local order = { "Bid", "Roll", "MS", "OS", "Pass" }
@@ -329,6 +338,7 @@ local function refresh(reason)
 	frame:Raise()
 	itemText:SetText(SK.Item.ChatLink(live) or "Item")
 	whoText:SetText(personLine(name))
+	winningText:SetText(SK.Session:LeadingLine())
 	local duration = live.duration or 15
 	if duration < 1 then
 		duration = 15
@@ -347,7 +357,7 @@ local function refresh(reason)
 		local button = buttons[choice]
 		if shown[choice] then
 			button:ClearAllPoints()
-			button:SetPoint("BOTTOMLEFT", x, 26)
+			button:SetPoint("BOTTOMLEFT", x, 44)
 			button:Show()
 			local font = button:GetFontString()
 			if font then
@@ -417,4 +427,5 @@ frame:SetScript("OnUpdate", function()
 	bar:SetValue(math.min(duration, remain))
 	barText:SetText(math.ceil(remain) .. "s")
 	itemText:SetText(SK.Item.ChatLink(live))
+	winningText:SetText(SK.Session:LeadingLine())
 end)

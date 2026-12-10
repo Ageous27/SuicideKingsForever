@@ -1086,6 +1086,24 @@ local function hookClick(object, method)
 	end)
 end
 
+local function hookPlainClick(button)
+	if not button or button.skfAlt then
+		return
+	end
+	if button.IsProtected and button:IsProtected() then
+		return
+	end
+	button.skfAlt = true
+	button:HookScript("OnClick", function(self, clicked)
+		if shiftIntoAddBox(linkFromButton(self)) then
+			return
+		end
+		if altLeftClick(clicked) then
+			takeItem(linkFromButton(self))
+		end
+	end)
+end
+
 local function hookItemClicks()
 	if type(hooksecurefunc) ~= "function" then
 		return
@@ -1098,39 +1116,46 @@ local function hookItemClicks()
 			end
 		end)
 	end
+	-- Replacing these globals taints every secure caller after the call returns.
+	-- hooksecurefunc leaves the original secure.
 	if type(HandleModifiedItemClick) == "function" and not hooked.HandleModifiedItemClick then
 		hooked.HandleModifiedItemClick = true
-		local originalModified = HandleModifiedItemClick
-		HandleModifiedItemClick = function(link, ...)
+		hooksecurefunc("HandleModifiedItemClick", function(link)
 			if shiftIntoAddBox(link) then
-				return true
+				return
 			end
 			if altLeftClick() then
 				takeItem(link)
 			end
-			return originalModified(link, ...)
-		end
+		end)
 	end
 	if type(ChatEdit_InsertLink) == "function" and not hooked.insertLink then
 		hooked.insertLink = true
-		local originalInsert = ChatEdit_InsertLink
-		ChatEdit_InsertLink = function(text)
-			if shiftIntoAddBox(text) then
-				return true
-			end
-			return originalInsert(text)
-		end
+		hooksecurefunc("ChatEdit_InsertLink", function(text)
+			shiftIntoAddBox(text)
+		end)
 	end
 	if type(StackSplitFrame) == "table" and type(StackSplitFrame.OpenStackSplitFrame) == "function" and not hooked.split then
 		hooked.split = true
-		local originalSplit = StackSplitFrame.OpenStackSplitFrame
-		function StackSplitFrame:OpenStackSplitFrame(maxStack, parent, ...)
-			if linkBox:IsShown() and linkBox:HasFocus() and IsShiftKeyDown() then
-				shiftIntoAddBox(linkFromButton(parent))
+		hooksecurefunc(StackSplitFrame, "OpenStackSplitFrame", function(_, _, parent)
+			if not (linkBox:IsShown() and linkBox:HasFocus() and IsShiftKeyDown()) then
 				return
 			end
-			return originalSplit(self, maxStack, parent, ...)
-		end
+			shiftIntoAddBox(linkFromButton(parent))
+			local function hideSplit()
+				if InCombatLockdown and InCombatLockdown() then
+					return
+				end
+				if StackSplitFrame.Hide then
+					StackSplitFrame:Hide()
+				end
+			end
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0, hideSplit)
+				return
+			end
+			hideSplit()
+		end)
 	end
 	hookClick(ContainerFrameItemButtonMixin, "OnModifiedClick")
 	hookClick(ContainerFrameItemButtonMixin, "OnClick")
@@ -1149,18 +1174,7 @@ local function hookItemClicks()
 	end
 	for bag = 1, 13 do
 		for slot = 1, 36 do
-			local button = _G["ContainerFrame" .. bag .. "Item" .. slot]
-			if button and not button.skfAlt then
-				button.skfAlt = true
-				button:HookScript("OnClick", function(self, button)
-					if shiftIntoAddBox(linkFromButton(self)) then
-						return
-					end
-					if altLeftClick(button) then
-						takeItem(linkFromButton(self))
-					end
-				end)
-			end
+			hookPlainClick(_G["ContainerFrame" .. bag .. "Item" .. slot])
 		end
 	end
 end
@@ -1172,14 +1186,14 @@ SK.Events:Register("LOOT_OPENED", function()
 	local slots = GetNumLootItems and GetNumLootItems() or 0
 	for i = 1, slots do
 		local button = _G["LootButton" .. i]
-		if button and not button.skfAlt then
+		if button and not button.skfAlt and not (button.IsProtected and button:IsProtected()) then
 			button.skfAlt = true
-			button:HookScript("OnClick", function(self, button)
+			button:HookScript("OnClick", function(self, clicked)
 				local lootLink = self.link or (GetLootSlotLink and GetLootSlotLink(self:GetID() or i))
 				if shiftIntoAddBox(lootLink) then
 					return
 				end
-				if altLeftClick(button) then
+				if altLeftClick(clicked) then
 					takeItem(lootLink)
 				end
 			end)
@@ -1187,14 +1201,14 @@ SK.Events:Register("LOOT_OPENED", function()
 		if GetLootSlotLink then
 			local lootLink = GetLootSlotLink(i)
 			local element = _G["LootFrameElement" .. i] or _G["LootButton" .. i]
-			if element and lootLink and not element.skfAlt then
+			if element and lootLink and not element.skfAlt and not (element.IsProtected and element:IsProtected()) then
 				element.skfAlt = true
-				element:HookScript("OnClick", function(_, button)
+				element:HookScript("OnClick", function(_, clicked)
 					local lootLink = GetLootSlotLink(i)
 					if shiftIntoAddBox(lootLink) then
 						return
 					end
-					if altLeftClick(button) then
+					if altLeftClick(clicked) then
 						takeItem(lootLink)
 					end
 				end)

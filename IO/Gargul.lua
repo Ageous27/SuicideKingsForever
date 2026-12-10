@@ -82,6 +82,9 @@ function SK.Gargul:SuppressMasterLooter()
 	end
 	self:CloseMasterLooter()
 	self:HideItemHotkeys()
+	if self:HideForeignRoller() then
+		self:HideTradeTimers()
+	end
 end
 
 function SK.Gargul:MasterLooterReady()
@@ -92,6 +95,20 @@ function SK.Gargul:MasterLooterReady()
 	end
 	local ok, button = pcall(GL.Interface.get, GL.Interface, ui, "Button.Start")
 	return ok and button and true or false
+end
+
+function SK.Gargul:HideTradeTimers()
+	local GL = self:Api()
+	local overview = GL and GL.Interface and GL.Interface.TradeTime and GL.Interface.TradeTime.Overview
+	if type(overview) == "table" and type(overview.close) == "function" then
+		pcall(function()
+			overview:close()
+		end)
+	end
+	local frame = _G["Gargul.Interface.TradeTime.Overview.Window"]
+	if frame and frame.Hide then
+		frame:Hide()
+	end
 end
 
 function SK.Gargul:HideItemHotkeys()
@@ -122,6 +139,8 @@ local wrappedWidgets = nil
 local wrappedLegend = nil
 local wrappedStartMessage = nil
 local wrappedSendChat = nil
+local wrappedTradeOpen = nil
+local wrappedTradeRefresh = nil
 
 local function formatMatches(fmt, message)
 	if type(fmt) ~= "string" or type(message) ~= "string" or fmt == "" then
@@ -179,6 +198,36 @@ function SK.Gargul:WrapRollChat()
 			return original(self, message, ...)
 		end
 		wrappedSendChat = GL.sendChatMessage
+	end
+end
+
+function SK.Gargul:WrapTradeTimers()
+	local GL = self:Api()
+	local overview = GL and GL.Interface and GL.Interface.TradeTime and GL.Interface.TradeTime.Overview
+	if type(overview) ~= "table" then
+		return
+	end
+	if type(overview.open) == "function" and wrappedTradeOpen ~= overview.open then
+		local original = overview.open
+		function overview:open(...)
+			if SK.Gargul:HideForeignRoller() then
+				SK.Gargul:HideTradeTimers()
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedTradeOpen = overview.open
+	end
+	if type(overview.refreshNow) == "function" and wrappedTradeRefresh ~= overview.refreshNow then
+		local original = overview.refreshNow
+		function overview:refreshNow(...)
+			if SK.Gargul:HideForeignRoller() then
+				SK.Gargul:HideTradeTimers()
+				return
+			end
+			return original(self, ...)
+		end
+		wrappedTradeRefresh = overview.refreshNow
 	end
 end
 
@@ -510,6 +559,10 @@ end
 function SK.Gargul:Install()
 	self:WrapRollChat()
 	self:WrapRollOff()
+	self:WrapTradeTimers()
+	if self:HideForeignRoller() then
+		self:HideTradeTimers()
+	end
 	if hooked then
 		return
 	end

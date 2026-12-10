@@ -761,7 +761,11 @@ function SK.Session:Decision()
 	if not live then
 		return nil
 	end
-	return SK.Rules.Priority.Decide(live.responses, live.seeding, live.state == "rolloff" and live.rolloff or nil, self:Contest())
+	local rolloff = nil
+	if live.rolloff and live.state ~= "open" then
+		rolloff = live.rolloff
+	end
+	return SK.Rules.Priority.Decide(live.responses, live.seeding, rolloff, self:Contest())
 end
 
 function SK.Session:ChoicesForItem(name, item)
@@ -800,6 +804,25 @@ function SK.Session:ChoicesFor(name)
 		return { live.rolloff.tier, "Pass" }
 	end
 	return self:ChoicesForItem(name, live)
+end
+
+local function announceReroll(record)
+	if record.duplicate or record.late or record.choice == "Duplicate" then
+		return
+	end
+	if record.choice == "Pass" then
+		say(record.name .. " passes.")
+		return
+	end
+	local roll = record.roll and tostring(record.roll) or ""
+	if roll == "" then
+		return
+	end
+	if record.choice == "Roll" then
+		say("Re-roll: " .. record.name .. ", roll " .. roll .. ".")
+		return
+	end
+	say("Re-roll: " .. record.name .. ", " .. record.choice .. ", roll " .. roll .. ".")
 end
 
 function SK.Session:Respond(name, choice, roll, source, positionHint)
@@ -927,6 +950,9 @@ function SK.Session:Respond(name, choice, roll, source, positionHint)
 	end
 	table.insert(live.responses, record)
 	changed("response")
+	if live.state == "rolloff" then
+		announceReroll(record)
+	end
 end
 
 function SK.Session:SetOverride(name)
@@ -1043,6 +1069,45 @@ function SK.Session:Chosen()
 	return winnerRecord(live, decision), decision
 end
 
+function SK.Session:LeadingLine()
+	local live = self:Live()
+	if not live or (live.state ~= "open" and live.state ~= "rolloff") then
+		return ""
+	end
+	local winner, decision = self:Chosen()
+	if winner and winner.name and winner.name ~= "" then
+		local roll = winner.roll and tostring(winner.roll) or ""
+		if winner.choice == "Roll" then
+			return "Winning: " .. winner.name .. ", roll " .. roll
+		end
+		if roll ~= "" then
+			return "Winning: " .. winner.name .. ", " .. (winner.choice or "") .. ", roll " .. roll
+		end
+		return "Winning: " .. winner.name .. ", " .. (winner.choice or "")
+	end
+	local tie = decision and decision.tie
+	if tie and type(tie.names) == "table" and #tie.names > 0 then
+		local who = {}
+		local tiedRoll = nil
+		for i = 1, #tie.names do
+			who[i] = tie.names[i].name
+			if tie.names[i].roll then
+				tiedRoll = tie.names[i].roll
+			end
+		end
+		table.sort(who)
+		local tier = tie.tier or ""
+		local detail = tier
+		if tier == "Roll" then
+			detail = tiedRoll and ("roll " .. tostring(tiedRoll)) or "roll"
+		elseif tiedRoll then
+			detail = tier .. ", roll " .. tostring(tiedRoll)
+		end
+		return "Tie: " .. table.concat(who, ", ") .. ", " .. detail
+	end
+	return "Winning: none yet"
+end
+
 local function copyResponses(list)
 	local out = {}
 	for i = 1, #list do
@@ -1087,13 +1152,23 @@ local function beginRolloff(live, tie)
 	live.said = {}
 	live.endsAt = time() + (live.duration or 15)
 	local who = table.concat(label, ", ")
-	if tier == "Roll" then
-		db().note = "Roll-off: " .. who .. ". /roll 100."
-		say("Roll-off: " .. who .. ". /roll 100. " .. (live.duration or 15) .. " seconds.")
-	else
-		db().note = "Roll-off: " .. who .. ". " .. tier .. " only."
-		say("Roll-off " .. tier .. ": " .. who .. ". " .. (live.duration or 15) .. " seconds.")
+	local tiedRoll = nil
+	for i = 1, #tie.names do
+		if tie.names[i].roll then
+			tiedRoll = tie.names[i].roll
+			break
+		end
 	end
+	local seconds = tostring(live.duration or 15)
+	local detail = tier
+	if tier == "Roll" then
+		detail = tiedRoll and ("roll " .. tostring(tiedRoll)) or "roll"
+	elseif tiedRoll then
+		detail = tier .. ", roll " .. tostring(tiedRoll)
+	end
+	local line = "Tie: " .. who .. ", " .. detail .. ". Re-roll. " .. seconds .. " seconds."
+	db().note = line
+	say(line)
 	changed("rolloff")
 end
 
@@ -1120,14 +1195,14 @@ function SK.Session:CloseTimer()
 				table.insert(core, live.sideBase[i])
 			end
 		end
-		decision = SK.Rules.Priority.Decide(core, live.seeding, nil, nil)
-		if decision.tie then
-			beginRolloff(live, decision.tie)
+		local coreDecision = SK.Rules.Priority.Decide(core, live.seeding, nil, nil)
+		if coreDecision.tie then
+			beginRolloff(live, coreDecision.tie)
 			return
 		end
 	end
 	live.state = "closed"
-	local winner = decision.winner
+	local winner = self:Chosen()
 	if winner then
 		local roll = winner.roll and tostring(winner.roll) or ""
 		db().note = winner.name .. " wins by " .. winner.choice .. (roll ~= "" and (" " .. roll) or "") .. ". Award, disenchant, or cancel."
@@ -1968,8 +2043,25 @@ local function untakenSlot(itemID)
 	return nil
 end
 
+local giveHooked = false
+
 local function hookGiveMasterLoot()
-	if type(GiveMasterLoot) ~= "function" or GiveMasterLoot == wrappedGive then
+	if type(GiveMasterLoot) ~= "function" then
+		return
+	end
+	if type(hooksecurefunc) == "function" then
+		if giveHooked then
+			return
+		end
+		giveHooked = true
+		hooksecurefunc("GiveMasterLoot", function(slot)
+			if type(slot) == "number" then
+				corpseAssigned[slot] = true
+			end
+		end)
+		return
+	end
+	if GiveMasterLoot == wrappedGive then
 		return
 	end
 	local original = GiveMasterLoot
