@@ -568,6 +568,81 @@ function SK.Session:RemoveWaiting(id)
 	return "That item is not waiting."
 end
 
+function SK.Session:AwardWaiting(id, winnerName)
+	if not self:IsOfficer() then
+		return "Officer only"
+	end
+	winnerName = SK.ShortName(winnerName)
+	if winnerName == "" then
+		return "Pick a player."
+	end
+	local waiting = db().waiting
+	local entry
+	local index
+	for i = 1, #waiting do
+		if waiting[i].id == id then
+			entry = waiting[i]
+			index = i
+			break
+		end
+	end
+	if not entry then
+		return "That item is not waiting."
+	end
+	local event = {
+		type = "loot",
+		action = "Award",
+		name = winnerName,
+		detail = SK.Item.Display(entry),
+		item = entry.link,
+		itemID = entry.itemID,
+		officer = UnitName("player"),
+		delivered = false,
+		teamId = entry.teamId,
+		teamName = entry.teamName,
+		listId = entry.listId,
+		listName = entry.listName,
+		raidId = entry.raidId or self:EnsureRaid(),
+	}
+	local given = SK.Trade and SK.Trade.GiveMasterLoot and SK.Trade:GiveMasterLoot(entry, winnerName)
+	local held = not given and SK.Trade and SK.Trade.WinnerHolds and SK.Trade:WinnerHolds(entry, winnerName)
+	if given or held then
+		event.delivered = true
+	end
+	SK.History:Append(event)
+	if given then
+		say(winnerName .. " awarded " .. shownItem(entry) .. ".")
+		db().note = SK.Item.Display(entry) .. " given to " .. winnerName .. " by master loot."
+	elseif held then
+		say(winnerName .. " awarded " .. shownItem(entry) .. ".")
+		db().note = SK.Item.Display(entry) .. " awarded to " .. winnerName .. ". It is already in their bags."
+	else
+		table.insert(db().needsTrade, {
+			id = entry.id,
+			link = entry.link,
+			name = entry.name,
+			winner = winnerName,
+			method = "Award",
+			icon = entry.icon,
+			itemID = entry.itemID,
+			raw = entry.raw,
+			historyId = event.id,
+		})
+		say(winnerName .. " awarded " .. shownItem(entry) .. ". Open trade.")
+		if SK.Chat and SK.Chat.Whisper then
+			SK.Chat:Whisper(winnerName, "You won " .. shownItem(entry) .. ". Open trade.")
+		end
+		db().note = SK.Item.Display(entry) .. " awarded to " .. winnerName .. ". It is in Needs Trade."
+	end
+	table.remove(waiting, index)
+	if db().selected == id then
+		local nextItem = waiting[index] or waiting[index - 1]
+		db().selected = nextItem and nextItem.id or nil
+	end
+	changed("award")
+	return nil
+end
+
 function SK.Session:ClearWaiting()
 	if not self:IsOfficer() then
 		return "Officer only"

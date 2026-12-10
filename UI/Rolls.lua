@@ -195,7 +195,7 @@ note:SetPoint("BOTTOMLEFT", 4, 28)
 note:SetPoint("BOTTOMRIGHT", -4, 28)
 note:SetJustifyH("LEFT")
 note:SetTextColor(1, 1, 1)
-note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a row, then click Remove.")
+note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a Waiting row, then click Award or Remove.")
 
 local function makeButton(text, width, x)
 	local button = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
@@ -520,10 +520,233 @@ local function menuButton(index)
 	return button
 end
 
-local function hideRemoveMenu()
+local awardMenu = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+awardMenu:SetFrameStrata("TOOLTIP")
+awardMenu:SetFrameLevel(200)
+if awardMenu.SetToplevel then
+	awardMenu:SetToplevel(true)
+end
+awardMenu:SetSize(160, 24)
+awardMenu:SetClampedToScreen(true)
+awardMenu:EnableMouse(true)
+awardMenu:EnableMouseWheel(true)
+awardMenu:Hide()
+awardMenu:SetBackdrop({
+	bgFile = "Interface\\Buttons\\WHITE8X8",
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	tile = true,
+	tileSize = 8,
+	edgeSize = 12,
+	insets = { left = 3, right = 3, top = 3, bottom = 3 },
+})
+awardMenu:SetBackdropColor(0.05, 0.05, 0.05, 0.95)
+awardMenu:SetBackdropBorderColor(0.75, 0.62, 0.28, 1)
+
+local awardButtons = {}
+local awardNames = {}
+local awardOffset = 0
+local pendingAward = nil
+local AWARD_ROWS = 12
+local hideRemoveMenu
+
+local function awardButton(index)
+	local button = awardButtons[index]
+	if button then
+		return button
+	end
+	button = CreateFrame("Button", nil, awardMenu)
+	button:SetHeight(20)
+	button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	button.text:SetPoint("LEFT", 8, 0)
+	button.text:SetPoint("RIGHT", -6, 0)
+	button.text:SetJustifyH("LEFT")
+	button.hi = button:CreateTexture(nil, "BACKGROUND")
+	button.hi:SetAllPoints()
+	if button.hi.SetColorTexture then
+		button.hi:SetColorTexture(1, 0.82, 0, 0.16)
+	end
+	button.hi:Hide()
+	button:SetScript("OnEnter", function(self)
+		if self.quiet then
+			return
+		end
+		self.hi:Show()
+		self.text:SetTextColor(1, 0.82, 0)
+	end)
+	button:SetScript("OnLeave", function(self)
+		self.hi:Hide()
+		self.text:SetTextColor(1, 1, 1)
+	end)
+	button:SetScript("OnMouseWheel", function(_, delta)
+		awardMenu:GetScript("OnMouseWheel")(awardMenu, delta)
+	end)
+	awardButtons[index] = button
+	return button
+end
+
+local function hideAwardMenu()
+	pendingAward = nil
+	awardNames = {}
+	awardOffset = 0
+	awardMenu.arming = false
+	awardMenu:Hide()
+end
+
+local function raiseAwardMenu()
+	local level = 200
+	if frame.GetFrameLevel then
+		level = math.max(level, (frame:GetFrameLevel() or 1) + 50)
+	end
+	if removeMenu.GetFrameLevel then
+		level = math.max(level, (removeMenu:GetFrameLevel() or 1) + 20)
+	end
+	awardMenu:SetFrameStrata("TOOLTIP")
+	awardMenu:SetFrameLevel(level)
+	awardMenu:Raise()
+end
+
+local function raidPeople()
+	local people = {}
+	if SK.Roster and IsInRaid and IsInRaid() and SK.Roster.RaidMembers then
+		local raid = SK.Roster:RaidMembers()
+		for i = 1, #raid do
+			table.insert(people, raid[i])
+		end
+	elseif SK.Roster and SK.Roster.Members then
+		local grouped = SK.Roster:Members()
+		for _, row in pairs(grouped) do
+			if type(row) == "table" and row.name and row.name ~= "" then
+				table.insert(people, row)
+			end
+		end
+		table.sort(people, function(a, b)
+			return a.name < b.name
+		end)
+	end
+	return people
+end
+
+local function paintAwardMenu()
+	local count = #awardNames
+	local shown = count
+	if shown > AWARD_ROWS then
+		shown = AWARD_ROWS
+	end
+	if shown < 1 then
+		shown = 1
+	end
+	local maxOffset = math.max(0, count - AWARD_ROWS)
+	if awardOffset > maxOffset then
+		awardOffset = maxOffset
+	end
+	if awardOffset < 0 then
+		awardOffset = 0
+	end
+	local width = 160
+	for i = 1, count do
+		local name = awardNames[i].name or ""
+		if #name > 22 then
+			width = 240
+		elseif #name > 16 and width < 200 then
+			width = 200
+		end
+	end
+	for i = 1, shown do
+		local button = awardButton(i)
+		local person = awardNames[awardOffset + i]
+		button:SetWidth(width)
+		button:ClearAllPoints()
+		button:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+		button.hi:Hide()
+		button.text:SetTextColor(1, 1, 1)
+		if person then
+			button.quiet = false
+			button:Enable()
+			button.text:SetText(person.name)
+			local picked = person.name
+			button:SetScript("OnClick", function()
+				local itemId = pendingAward
+				hideAwardMenu()
+				hideRemoveMenu()
+				local err = SK.Session:AwardWaiting(itemId, picked)
+				if err then
+					message = err
+					refresh()
+				end
+			end)
+		else
+			button.quiet = true
+			button:Disable()
+			button.text:SetText("No one is in the raid")
+			button:SetScript("OnClick", function()
+			end)
+		end
+		button:Show()
+	end
+	for i = shown + 1, #awardButtons do
+		awardButtons[i]:Hide()
+	end
+	awardMenu:SetSize(width + 8, 8 + shown * 22)
+end
+
+local function showAwardMenu(item)
+	pendingAward = item.id
+	awardNames = raidPeople()
+	awardOffset = 0
+	paintAwardMenu()
+	local x, y = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	awardMenu:ClearAllPoints()
+	awardMenu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (x / scale) + 8, (y / scale))
+	awardMenu.arming = true
+	awardMenu:Show()
+	raiseAwardMenu()
+end
+
+awardMenu:SetScript("OnMouseWheel", function(_, delta)
+	if #awardNames <= AWARD_ROWS then
+		return
+	end
+	awardOffset = awardOffset - delta
+	paintAwardMenu()
+	raiseAwardMenu()
+end)
+
+awardMenu:SetScript("OnUpdate", function(self)
+	if not self:IsShown() then
+		return
+	end
+	raiseAwardMenu()
+	if pendingAward and SK.Session.Waiting then
+		local still = false
+		local rows = SK.Session:Waiting()
+		for i = 1, #rows do
+			if rows[i].id == pendingAward then
+				still = true
+				break
+			end
+		end
+		if not still then
+			hideAwardMenu()
+			return
+		end
+	end
+	if self.arming then
+		if not IsMouseButtonDown("LeftButton") and not IsMouseButtonDown("RightButton") then
+			self.arming = false
+		end
+		return
+	end
+	if (IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")) and not self:IsMouseOver() then
+		hideAwardMenu()
+	end
+end)
+
+function hideRemoveMenu()
 	pendingRemove = nil
 	removeMenu.arming = false
 	removeMenu:Hide()
+	hideAwardMenu()
 end
 
 local function showRemoveMenu(kind, item)
@@ -546,6 +769,14 @@ local function showRemoveMenu(kind, item)
 				})
 			end
 		end
+	end
+	if kind == "waiting" then
+		table.insert(entries, {
+			label = "Award",
+			fn = function()
+				showAwardMenu(item)
+			end,
+		})
 	end
 	table.insert(entries, {
 		label = "Remove",
@@ -867,7 +1098,7 @@ function refresh()
 		if sessionNote ~= "" then
 			note:SetText(sessionNote)
 		else
-			note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a row, then click Remove.")
+			note:SetText("/sk or /skf opens this window. Alt-left click an item, or shift-click one into the add box. Right-click a Waiting row, then click Award or Remove.")
 		end
 	end
 	startBtn:SetEnabled(officer and not live and selectedItem ~= nil and not needsList)
